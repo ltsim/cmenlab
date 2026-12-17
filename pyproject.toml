@@ -1,0 +1,105 @@
+[project]
+name = "cmenlab"
+version = "2026a0"
+description = "cmenlab: Performance Ranking & Numerical Optimization Lab"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE.md"]
+authors = [
+    { name = "LTSIM", email = "tsim@cucei.udg.mx" },
+]
+keywords = [
+    "metaheuristics",
+    "optimization",
+    "benchmarking",
+    "evolutionary algorithms",
+    "swarm intelligence",
+    "numba",
+    "reproducibility",
+    "statistical tests",
+]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+requires-python = ">=3.11, <3.16"
+dependencies = [
+    "cmenpy>=2026b2",
+    "menzoo>=2026a0",
+    "numpy>=2.0.2",
+    "scipy>=1.14",
+    "enoppy-core>=0.1.2.1",
+    "opfunu-core>=2026.0",
+    "tsp-core>=0.8.3",
+    "h5py>=3.16.0",
+    "openpyxl>=3.1.5",
+    "pandas>=3.1.2",
+    "typing-extensions>=4.12; python_version < '3.12'",
+]
+
+[project.optional-dependencies]
+numba = ["numba>=0.68"]
+
+[build-system]
+requires = ["uv_build>=0.12.10,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "numba>=0.68",
+    "pytest>=9.1.1",
+    "ruff>=0.8",
+    "pandas-stubs>=3.1.2.261202",
+    "ty>=1.5.0",
+]
+docs = [
+    "myst-parser>=5.2.0",
+    "sphinx>=8.2.0",
+    "sphinx-autobuild>=2025.8.25",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests", "examples"]
+extend-exclude = [".agents", ".memory", "audit", "skills", "results", "graphify-out", "docs"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D",       # docstring style is not enforced
+    "COM812",  # conflicts with the formatter
+    "ISC001",  # conflicts with the formatter
+    "T201",    # examples print
+    "CPY001",  # no copyright headers
+    "N806",    # math notation (X, D, N) in numeric code
+    "PLR2004", # magic values are numeric thresholds
+    "TRY003", "EM101", "EM102",  # short inline error messages
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "PLR2004", "ANN", "INP001"]
+"examples/*" = ["INP001", "N805", "PLR0917"]  # cmenpy kernels take no self
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+include = ["src", "tests", "examples"]
+
+[tool.ty.rules]
+all = "error"

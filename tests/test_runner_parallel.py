@@ -1,0 +1,322 @@
+"""Runner behaviour: stopping rules, process-level parallelism and empty input."""
+
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+import cmenlab.benchmarking.runner as runner_mod
+from cmenlab.benchmarking.runner import ALGORITHM_REGISTRY, BenchmarkRunner
+from cmenlab.benchmarking.stop import Stop
+from cmenlab.benchmarking.trial import run_trial
+from cmenlab.problems.base import Problem
+from cmenlab.problems.registry import load_problem_suite
+
+
+def _sphere(ndim: int = 5) -> Problem:
+    return Problem(
+        name="Sphere5",
+        fn=lambda x: float(np.sum(np.asarray(x) ** 2)),
+        low=[-5.0] * ndim,
+        up=[5.0] * ndim,
+        category="Test",
+        f_global=0.0,
+    )
+
+
+def _flat(ndim: int = 5) -> Problem:
+    return Problem(
+        name="Flat5",
+        fn=lambda _x: 1.0,
+        low=[-5.0] * ndim,
+        up=[5.0] * ndim,
+        category="Test",
+        f_global=1.0,
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"max_fe": -1},
+        {"max_fe": 0},
+        {"max_epoch": 0},
+        {"max_early_stop": True},
+        {"max_time": 0.0},
+        {"max_time": -2.0},
+        {"max_fe": 9},
+        {"max_time": 0.05},
+        {"max_early_stop": 100_001},
+        {"max_epoch": 10_000_001},
+        {},
+    ],
+)
+def test_stop_rejects_invalid_values(kwargs: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match=r"must|Stop needs"):
+        Stop(**kwargs)  # invalid on purpose
+
+
+def test_stop_maps_to_termination_keys() -> None:
+    stop = Stop.coerce({"max_fe": 100, "max_time": 2.5})
+    assert stop == Stop(max_fe=100, max_time=2.5)
+    assert stop is not None
+    assert stop.to_termination() == {"max_fe": 100, "max_time": 2.5}
+    assert Stop.coerce(None) is None
+    with pytest.raises(ValueError, match="Unknown stop keys"):
+        Stop.coerce({"max_iter": 10})
+
+
+def test_max_early_stop_ends_before_max_fe_on_flat_function() -> None:
+    runner = BenchmarkRunner(
+        algorithms=["GWO"],
+        epoch=200,
+        pop_size=10,
+        n_trials=2,
+        seed_base=7,
+        stop=Stop(max_early_stop=3),
+    )
+    res = runner.run([_flat()], verbose=False)
+    assert res.config["stop"] == {"max_early_stop": 3, "max_fe": 2010}
+    st = res.stats["Flat5"]["GWO"]
+    assert max(st.trials_nfe) < 2000
+
+
+def test_max_early_stop_reason_is_recorded() -> None:
+    trial = run_trial(
+        ALGORITHM_REGISTRY["GWO"],
+        _flat(),
+        epoch=200,
+        pop_size=10,
+        seed=1,
+        termination=Stop(max_early_stop=3).to_termination(),
+    )
+    assert trial["stop_reason"] == "early_stop"
+    assert trial["nfe"] < 2000
+
+
+def test_max_time_cuts_a_long_run() -> None:
+    trial = run_trial(
+        ALGORITHM_REGISTRY["GWO"],
+        _sphere(),
+        epoch=100_000,
+        pop_size=10,
+        seed=3,
+        termination=Stop(max_time=0.2).to_termination(),
+    )
+    assert trial["stop_reason"] == "time"
+    assert trial["runtime_s"] < 10.0
+    assert trial["nfe"] < 100_000 * 10
+
+
+def test_default_exact_nfe_reports_fe_reason() -> None:
+    trial = run_trial(
+        ALGORITHM_REGISTRY["GWO"], _sphere(), epoch=5, pop_size=10, seed=5, termination={"max_fe": 50}
+    )
+    assert trial["stop_reason"] == "fe"
+
+
+def test_n_jobs_parallel_matches_sequential() -> None:
+    problems = [_sphere(), _flat()]
+    kwargs: dict[str, Any] = {
+        "algorithms": ["GWO", "GA"],
+        "epoch": 5,
+        "pop_size": 10,
+        "n_trials": 2,
+        "seed_base": 123,
+    }
+    seq = BenchmarkRunner(n_jobs=1, **kwargs).run(problems, verbose=False)
+    par = BenchmarkRunner(n_jobs=2, **kwargs).run(problems, verbose=False)
+    for prob in problems:
+        for algo in ("GWO", "GA"):
+            s = seq.stats[prob.name][algo]
+            p = par.stats[prob.name][algo]
+            assert s.trials_fitness == p.trials_fitness
+            assert s.trials_nfe == p.trials_nfe
+
+
+def test_run_empty_problem_list_returns_empty_result() -> None:
+    res = BenchmarkRunner(algorithms=["GWO"], epoch=3, pop_size=5, n_trials=1).run([], verbose=False)
+    assert res.stats == {}
+    assert res.population_traces == {}
+
+
+def test_sequential_run_survives_later_problem_creation() -> None:
+    """Regression: PSO crashed on earlier problems after problems of other dims were created."""
+    problems = load_problem_suite(suite_type="quick", ndim=5, selected_names=["Ackley01"])
+    load_problem_suite(suite_type="enoppy-all", ndim=5)  # other ndims created after
+    res = BenchmarkRunner(algorithms=["PSO"], epoch=5, pop_size=10, n_trials=1, n_jobs=1).run(
+        problems, verbose=False
+    )
+    assert res.stats
+
+
+@pytest.mark.parametrize(
+    ("epoch", "pop_size", "match"),
+    [
+        (0, 10, "epoch must be in"),
+        (5, 4, "pop_size must be in"),
+    ],
+)
+def test_invalid_budget_rejected_before_any_trial(epoch: int, pop_size: int, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        BenchmarkRunner(algorithms=["GWO"], epoch=epoch, pop_size=pop_size, n_trials=1)
+
+
+def test_small_budget_allowed_when_exact_nfe_disabled() -> None:
+    runner = BenchmarkRunner(algorithms=["GWO"], epoch=1, pop_size=5, n_trials=1, exact_nfe=False)
+    assert runner.epoch == 1
+
+
+def test_duplicate_problem_names_rejected_before_any_trial(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _no_work(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("trials must not start")
+
+    monkeypatch.setattr(runner_mod, "_run_algorithm_trials", _no_work)
+    with pytest.raises(ValueError, match="unique"):
+        BenchmarkRunner(algorithms=["GWO"], epoch=5, pop_size=10, n_trials=1).run(
+            [_sphere(), _sphere()], verbose=False
+        )
+
+
+def test_single_task_never_builds_a_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _no_pool(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("one task must run sequentially")
+
+    monkeypatch.setattr(runner_mod, "ProcessPoolExecutor", _no_pool)
+    res = BenchmarkRunner(algorithms=["GWO"], epoch=5, pop_size=10, n_trials=1, n_jobs=4).run(
+        [_sphere()], verbose=False
+    )
+    assert "GWO" in res.stats["Sphere5"]
+
+
+def test_pool_problems_global_is_cleared_after_parallel_run() -> None:
+    BenchmarkRunner(algorithms=["GWO", "GA"], epoch=5, pop_size=10, n_trials=1, n_jobs=2).run(
+        [_sphere(), _flat()], verbose=False
+    )
+    assert runner_mod._POOL_PROBLEMS == []  # noqa: SLF001
+    assert runner_mod._POOL_SETTINGS == []  # noqa: SLF001
+
+
+def test_worker_failure_surfaces_without_draining_queue() -> None:
+    """A failing task must raise promptly instead of waiting for the slow tasks still queued."""
+
+    def _boom(_x: object) -> float:
+        raise RuntimeError("boom")
+
+    def _slow(x: object) -> float:
+        time.sleep(0.02)
+        return float(np.sum(np.asarray(x) ** 2))
+
+    boom = Problem(
+        name="Boom5",
+        fn=_boom,
+        low=[-5.0] * 5,
+        up=[5.0] * 5,
+        category="Test",
+        f_global=0.0,
+    )
+    slow = [
+        Problem(
+            name=f"Slow{i}",
+            fn=_slow,
+            low=[-5.0] * 5,
+            up=[5.0] * 5,
+            category="Test",
+        )
+        for i in range(3)
+    ]
+    runner = BenchmarkRunner(algorithms=["GWO", "GA", "PSO"], epoch=20, pop_size=10, n_trials=1, n_jobs=2)
+    start = time.perf_counter()
+    with pytest.raises(RuntimeError, match="boom"):
+        runner.run([boom, *slow], verbose=False)
+    # 12 slow tasks of ~1 s each on 2 workers would take ~6 s if the queue were drained.
+    assert time.perf_counter() - start < 4.0
+    assert runner_mod._POOL_PROBLEMS == []  # noqa: SLF001
+    assert runner_mod._POOL_SETTINGS == []  # noqa: SLF001
+
+
+def test_stop_reason_is_per_trial_on_a_shared_clone() -> None:
+    """Every trial shares one problem clone; a cumulative nfe counter would mislabel later trials as fe."""
+    res = BenchmarkRunner(
+        algorithms=["GWO"],
+        epoch=3,
+        pop_size=10,
+        n_trials=3,
+        n_jobs=1,
+        exact_nfe=False,
+        stop=Stop(max_epoch=3),
+    ).run([_sphere()], verbose=False)
+    st = res.stats["Sphere5"]["GWO"]
+    assert st.stop_reasons == {"epoch": 3}
+
+
+def test_stop_reason_ties_resolve_by_priority() -> None:
+    """On a flat function early stop and the FE budget fire at the same epoch end; early stop wins."""
+    trial = run_trial(
+        ALGORITHM_REGISTRY["GWO"], _flat(), 200, 10, seed=1, termination={"max_early_stop": 3, "max_fe": 50}
+    )
+    assert (trial["stop_reason"], trial["nfe"]) == ("early_stop", 50)
+
+
+def test_each_trial_is_its_own_process_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One (problem, algorithm) pair still spreads its trials over several workers, with equal results."""
+    log = tmp_path / "pids"
+    gwo = ALGORITHM_REGISTRY["GWO"]
+
+    def _logging_model(**kwargs: object) -> object:
+        with log.open("a") as handle:
+            handle.write(f"{os.getpid()}\n")
+        time.sleep(0.2)  # keep a worker busy so the others pick up the remaining trials
+        return gwo(**kwargs)
+
+    logging_gwo = _logging_model
+    monkeypatch.setitem(runner_mod.ALGORITHM_REGISTRY, "LoggingGWO", logging_gwo)
+
+    def _run(n_jobs: int) -> list[float]:
+        runner = BenchmarkRunner(algorithms=["LoggingGWO"], epoch=5, pop_size=10, n_trials=4, n_jobs=n_jobs)
+        return runner.run([_sphere()], verbose=False).stats["Sphere5"]["LoggingGWO"].trials_fitness
+
+    parallel = _run(4)
+    assert len(set(log.read_text().split()) - {str(os.getpid())}) > 1  # the parent warms up
+    assert parallel == _run(1)
+
+
+def test_default_budget_runs_every_epoch() -> None:
+    res = BenchmarkRunner(algorithms=["GWO"], epoch=7, pop_size=10, n_trials=1, n_jobs=1).run(
+        [_sphere()], verbose=False
+    )
+    st = res.stats["Sphere5"]["GWO"]
+    assert res.config["stop"] == {"max_fe": 80}
+    assert st.trials_nfe == [80]
+    assert len(st.trials_convergence[0]) == 7
+
+
+def test_pool_forks_without_deadlock_warning() -> None:
+    import warnings  # noqa: PLC0415
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        BenchmarkRunner(algorithms=["GWO"], epoch=3, pop_size=10, n_trials=4, n_jobs=2).run(
+            [_sphere()], verbose=False
+        )
+    assert not [w for w in caught if "fork" in str(w.message)]
+
+
+def test_a_live_thread_makes_the_run_sequential() -> None:
+    import threading  # noqa: PLC0415
+
+    stop = threading.Event()
+    thread = threading.Thread(target=stop.wait)
+    thread.start()
+    try:
+        with pytest.warns(RuntimeWarning, match="running sequentially"):
+            res = BenchmarkRunner(algorithms=["GWO"], epoch=3, pop_size=10, n_trials=2, n_jobs=2).run(
+                [_sphere()], verbose=False
+            )
+    finally:
+        stop.set()
+        thread.join()
+    assert res.stats["Sphere5"]["GWO"].n_trials == 2

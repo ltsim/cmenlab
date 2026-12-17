@@ -1,0 +1,126 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Testing & code quality
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.ruff_cache/
+.mypy_cache/
+
+# Graphify knowledge graph outputs & internal caches
+graphify-out/
+.graphify/
+.graphify_python
+.graphify_root
+.graphifyignore
+*.graphml
+cypher.txt
+
+# Environment variables & local secrets
+.env
+.env.local
+*.local
+
+# IDEs & OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+
+# LaTeX compilation outputs & auxiliary files
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.idx
+*.ilg
+*.ind
+*.lof
+*.lot
+*.nav
+*.out
+*.run.xml
+*.snm
+*.synctex.gz
+*.toc
+*.vrb
+_minted*
+
+# Compiled documents & PDFs
+*.pdf
+
+# Generated images & diagnostic plots
+*.png
+*.jpg
+*.jpeg
+*.svg
+*.pgf
+*.gif
+*.eps
+*.bmp
+*.tiff
+benchmark_plots/
+results/plots/
+
+# Generated benchmark data & spreadsheets
+*.xlsx
+*.csv
+examples_output/
+
+# Sphinx build output
+docs/_build/
+
+# Large population dumps: kept locally, over GitHub's 100 MB file limit
+results/populations/*.h5
+
+# AI assistant & agent tooling
+/CLAUDE.md
+/AGENTS.md
+/skill/
+/.opencode/
+/.claude/
