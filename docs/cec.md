@@ -1,7 +1,7 @@
 # CEC experimental specifications
 
 ## 1. Fixed-budget rule (`Epochs × Population = 50,000 NFE`)
-To evaluate the sensitivity to the balance between swarm size and iterations under a constant budget of **50,000 NFE** and **30 independent trials** (CEC standard), each profile is passed as a pair of the same length:
+To test sensitivity to swarm size versus iterations under a fixed **50,000 NFE** budget and **30 independent trials** (CEC convention), pass paired `epoch` and `pop_size` tuples of equal length:
 
 ```python
 cml.run(
@@ -23,7 +23,7 @@ cml.run(
 | `2000-25` | 2000 | 25 | 50,000 | Deep exploitation / local neighborhood |
 | `5000-10` | 5000 | 10 | 50,000 | Extreme asymptotic trajectory |
 
-With paired `epoch` and `pop_size`, each position of the tuple defines one profile. Note that without an explicit `Stop(max_fe=50_000)`, `cml.run()` defaults to `(epoch + 1) × pop_size` evaluations (initial population + `epoch` epochs); pass `stop=cml.Stop(max_fe=50_000)` to enforce a strictly identical evaluation budget across profiles (see [Architecture & Execution Model](architecture.md)).
+Each index of the paired `epoch` and `pop_size` tuples defines one profile. Without an explicit `Stop(max_fe=50_000)`, `cml.run()` caps trials at `(epoch + 1) × pop_size` evaluations (initial population plus `epoch` epochs); pass `stop=cml.Stop(max_fe=50_000)` to enforce a strictly equal evaluation budget across profiles (see [Architecture & Execution Model](architecture.md)).
 
 ## 2. Dimensions
 

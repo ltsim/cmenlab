@@ -20,15 +20,13 @@ for result in results:
     print(result.config["ndim"], result.config["epoch"], result.config["pop_size"], result.friedman_ranks)
 ```
 
-- `@cml.benchmark(kind=..., ndim=..., seed=42, strict_dims=True)` works both bare and parameterized:
-  - `kind`: one of the 5 `BenchmarkKind` values (`"continuous"`, `"constrained"`, `"combinatorial"`, `"discrete"`, `"mixed"`); inferred when omitted and checked against every resolved problem.
-  - `ndim`: integer or sequence of integers used to materialize a lazy `ProblemQuery` per dimension. Passing `ndim` to fixed-dimension kinds (`"constrained"`, `"combinatorial"`) or incompatible dimensions raises `DimensionError` (unless `strict_dims=False`, which skips incompatible `(problem, ndim)` pairs).
-  - `seed`: base random seed stored on the spec (default `42`, overridable per `cml.run(..., seed_base=...)`).
-- `algorithms` are names from `ALGORITHM_REGISTRY`; `problems` is a lazy `ProblemQuery` or a sequence of `cml.Problem` objects.
-- `epoch` and `pop_size` are the per-trial budgets. When both are sequences they are paired with `zip`: each `(epoch, pop_size)` pair is one **paired profile**. A scalar is repeated against the other sequence (`epoch=(20, 50), pop_size=20` produces two profiles with population 20).
-- With sequences in `ndim`, `epoch`, or `pop_size`, `run` returns a list with one `BenchmarkResult` per `(ndim, epoch, pop_size)` slice; with scalars it returns a single `BenchmarkResult`.
-- `n_trials` is the number of independent trials per (algorithm, problem). Trial `i` uses seed `seed_base + i`.
-- `n_jobs` (default `-1`, all cores) runs every trial of every algorithm × problem combination as its own task: in `fork` processes. Where `fork` does not exist (Windows), the run is sequential. `n_jobs=1` runs sequentially.
+Use `@cml.benchmark(kind=..., ndim=..., seed=42, strict_dims=True)` either bare (`@cml.benchmark`) or with parameters. `kind` selects one of the five `BenchmarkKind` domains (`"continuous"`, `"constrained"`, `"combinatorial"`, `"discrete"`, `"mixed"`); when omitted, it is inferred from the problems and checked across every resolved problem. `ndim` takes an integer or sequence of integers to materialize a lazy `ProblemQuery` per dimension. Passing `ndim` to fixed-dimension kinds (`"constrained"`, `"combinatorial"`) or an unsupported dimension raises `DimensionError`, unless `strict_dims=False` skips incompatible `(problem, ndim)` pairs. `seed` stores the base random seed on the spec (default `42`, overridable in `cml.run(..., seed_base=...)`).
+
+On the class body, `algorithms` lists names from `ALGORITHM_REGISTRY`, and `problems` holds a lazy `ProblemQuery` or a sequence of `cml.Problem` objects.
+
+In `cml.run()`, `epoch` and `pop_size` set the per-trial budget. Passing sequences to both pairs them via `zip`, creating one **paired profile** per `(epoch, pop_size)` pair; a scalar is broadcast against the other sequence (`epoch=(20, 50), pop_size=20` runs two profiles with population 20). Whenever `ndim`, `epoch`, or `pop_size` is a sequence, `run` returns a list with one `BenchmarkResult` per `(ndim, epoch, pop_size)` slice; when all are scalars, it returns a single `BenchmarkResult`.
+
+`n_trials` sets the number of independent trials per `(algorithm, problem)` pair, with trial `i` receiving seed `seed_base + i`. `n_jobs` (default `-1`, all cores) runs each trial as its own task in POSIX `fork` worker processes, falling back to sequential execution when `n_jobs=1` or on platforms without `fork` (Windows).
 
 ## Stopping criteria
 
@@ -110,14 +108,11 @@ cml.search_optimizer("all", filter="swarm")               # ['PSO', 'GWO']
 cml.search_optimizer("GWO")                               # ['GWO']
 ```
 
-- `search_problems(*groups, *, filter=None, ndim=None, names=None, exclude=None, strict_dims=True, path=None)`:
-  - `*groups` accepts `"math"`, `"shifted"`, `"cec"` / `"cec2005"`–`"cec2022"`, `"eng"`, `"eng-chemical"`, `"eng-process"`, `"eng-mechanical"`, `"tsp"`, `"quick"`. Mixing incompatible domains (e.g. continuous `"math"` with constrained `"eng"` or combinatorial `"tsp"`) raises `ValueError`.
-  - When `ndim=None` (default), returns a lazy slicable `ProblemQuery` resolved per dimension by `@cml.benchmark`; when `ndim` is an `int` or sequence of `int`, resolves eagerly to `list[Problem]`.
-  - `strict_dims=True` (default) raises `DimensionError` on incompatible `(problem, ndim)` pairs (e.g. `opfunu` with `ndim < 2`, `LennardJones` outside `[6, 60]`, `CEC2019` `F1`/`F2`/`F3` at `ndim=10`, or passing `ndim` to fixed-dimension `"eng"`/`"tsp"` groups); `strict_dims=False` skips incompatible functions.
-  - `path` loads `.tsp`/`.atsp` files from a directory for `"tsp"`; `exclude` drops named problems; legacy `filter` accepts `"math"`, `"cec"`, `"eng"`, `"tsp"`, or `None`.
-- `search_optimizer(name="all", *, filter=None)`: `filter` accepts `"swarm"`, `"evolutionary"`, `"physics"`, `"math"` or `"bio"`. The category is the optimizer's `CATEGORY` class attribute.
+`search_problems(*groups, *, filter=None, ndim=None, names=None, exclude=None, strict_dims=True, path=None)` accepts `"math"`, `"shifted"`, `"cec"` / `"cec2005"`–`"cec2022"`, `"eng"`, `"eng-chemical"`, `"eng-process"`, `"eng-mechanical"`, `"tsp"`, and `"quick"`. Mixing incompatible domains (such as continuous `"math"` with constrained `"eng"` or combinatorial `"tsp"`) raises `ValueError`.
 
-Algorithms available in `ALGORITHM_REGISTRY` (provided by `menzoo`): `PSO`, `GA`, `GWO`.
+With `ndim=None` (default), `search_problems` returns a lazy slicable `ProblemQuery` resolved per dimension by `@cml.benchmark`; passing an `int` or sequence of `int` resolves eagerly to `list[Problem]`. When `strict_dims=True` (default), incompatible `(problem, ndim)` pairs raise `DimensionError` (for instance `opfunu` with `ndim < 2`, `LennardJones` outside `[6, 60]`, `CEC2019` `F1`/`F2`/`F3` at `ndim=10`, or passing `ndim` to fixed-dimension `"eng"`/`"tsp"` groups); `strict_dims=False` skips incompatible functions. `path` loads `.tsp`/`.atsp` files from a directory for `"tsp"`, `exclude` drops named problems, and legacy `filter` accepts `"math"`, `"cec"`, `"eng"`, `"tsp"`, or `None`.
+
+`search_optimizer(name="all", *, filter=None)` filters `ALGORITHM_REGISTRY` (`PSO`, `GA`, `GWO`, provided by `menzoo`) by the optimizer's `CATEGORY` class attribute (`"swarm"`, `"evolutionary"`, `"physics"`, `"math"`, or `"bio"`).
 
 ## pandas
 
@@ -149,11 +144,12 @@ excel_path = export_benchmark_to_excel(results, "output/benchmark.xlsx")  # one 
 tables = export_benchmark_to_csv(results, "output/csv")                # one flat CSV dir per benchmark
 ```
 
-- All exporters (`export_benchmark_to_excel`, `export_benchmark_to_csv`, `export_populations_to_hdf5`, and `export_benchmark_report`) consolidate a single `BenchmarkResult` or a sequence of `(ndim, epoch, pop_size)` slice results from a benchmark into **one output per benchmark**: one `.xlsx` file, one flat CSV directory, one `.h5` file, or one split report directory.
-- `export_benchmark_report(result, output_dir, highlight="both")` (recommended for large experiments): writes `summary.xlsx` (summary, rankings, Wilcoxon, run info and the ranking chart), `details.xlsx` (detailed metrics) and `convergence/<problem>.csv` (every epoch of every algorithm, one file per problem) directly in `output_dir`. Returns `{"summary", "details", "convergence"}` paths. The per-problem convergence charts are only in the single workbook.
-- `export_benchmark_to_excel(result, output_path, highlight="both", charts=...)`: writes one styled `.xlsx` workbook with sheets *Summary Comparison*, *Statistical Rankings*, *Wilcoxon Analysis*, *Detailed Metrics*, *Convergence Trajectories*, *Benchmark Info* and *Charts*. `output_path` must end in `.xlsx`; the legacy `.xls` format is not supported.
-- `export_benchmark_to_csv(result, output_dir)`: writes `detailed_metrics.csv`, `friedman_rankings.csv`, `wilcoxon_analysis.csv`, `trial_results.csv` and `ecdf.csv` directly into `output_dir`.
-- `export_populations_to_hdf5` follows the same single-document pattern (see [Population trajectories](#population-trajectories-hdf5)).
+Every exporter (`export_benchmark_to_excel`, `export_benchmark_to_csv`, `export_populations_to_hdf5`, and `export_benchmark_report`) consolidates either a single `BenchmarkResult` or a sequence of `(ndim, epoch, pop_size)` slice results into **one output per benchmark**:
+
+- `export_benchmark_report(result, output_dir, highlight="both")` (recommended for large experiments): writes `summary.xlsx` (summary, rankings, Wilcoxon, run info, and ranking chart), `details.xlsx` (detailed metrics), and `convergence/<problem>.csv` (every epoch of every algorithm, one file per problem) directly in `output_dir`, returning `{"summary", "details", "convergence"}` paths. Per-problem convergence charts are only in the single workbook.
+- `export_benchmark_to_excel(result, output_path, highlight="both", charts=...)`: writes one `.xlsx` workbook with *Summary Comparison*, *Statistical Rankings*, *Wilcoxon Analysis*, *Detailed Metrics*, *Convergence Trajectories*, *Benchmark Info*, and (for single-result runs) *Charts*. `output_path` must end in `.xlsx`; `.xls` is not supported.
+- `export_benchmark_to_csv(result, output_dir)`: writes `detailed_metrics.csv`, `friedman_rankings.csv`, `wilcoxon_analysis.csv`, `trial_results.csv`, and `ecdf.csv` directly into `output_dir`.
+- `export_populations_to_hdf5`: writes the same single `.h5` layout described in [Population trajectories](#population-trajectories-hdf5).
 
 ### Excel report
 

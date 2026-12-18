@@ -1,24 +1,27 @@
 # cmenlab
 
-**cmenlab** is a metaheuristic benchmarking library built on [`cmenpy`](https://pypi.org/project/cmenpy/) and [`menzoo`](https://pypi.org/project/menzoo/). It runs optimizers over problem suites, computes statistical, convergence and ECDF metrics, applies inference tests (Wilcoxon, Friedman, Holm-Bonferroni) and exports each benchmark into a single consolidated Excel, CSV, split-report or HDF5 output.
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0)
+![PyPI - Version](https://img.shields.io/pypi/v/cmenlab?style=flat-square)
+![PyPI - Python Version](https://img.shields.io/pypi/pyversions/cmenlab?style=flat-square)
+![PyPI - Wheel](https://img.shields.io/pypi/wheel/cmenlab?style=flat-square)
+![PyPI - Downloads](https://img.shields.io/pypi/dm/cmenlab?style=flat-square)
+![Publish](https://img.shields.io/github/actions/workflow/status/ltsim/cmenlab/publish.yml?style=flat-square&logo=pypi&label=Publish)
+![Testing](https://img.shields.io/github/actions/workflow/status/ltsim/cmenlab/test.yml?style=flat-square&logo=pytest&label=Testing)
+![Typed](https://img.shields.io/github/actions/workflow/status/ltsim/cmenlab/type.yml?style=flat-square&logo=python&label=Typed)
 
-It connects `menzoo` optimizers (`PSO`, `GA`, `GWO`) with continuous, constrained engineering and combinatorial spaces, with no command-line interface. Add your own optimizers to `ALGORITHM_REGISTRY`. Use it as a Python library with `import cmenlab as cml`.
+**cmenlab** benchmarks metaheuristic optimizers on top of [`cmenpy`](https://pypi.org/project/cmenpy/), [`menzoo`](https://pypi.org/project/menzoo/), and [`tsp-core`](https://pypi.org/project/tsp-core/). There is no CLI—you declare a benchmark class in Python (`import cmenlab as cml`), run trials across dimensions and `(epoch, pop_size)` budgets, compute per-cell metrics and hypothesis tests (Wilcoxon rank-sum, Friedman, Holm-Bonferroni), and write the whole run to one consolidated Excel, CSV, split-report, or HDF5 output.
 
-- **Typed & Declarative**: `@cml.benchmark(kind=..., ndim=..., seed=...)` enforces domain separation (`continuous`, `constrained`, `combinatorial`, `discrete`, `mixed`) and strict dimension checks (`cml.DimensionError`); `cml.run` executes one slice per `(ndim, epoch, pop_size)`.
-- **Problems**: `opfunu` (`math`, `shifted` with `n_shifts`), all 11 IEEE CEC editions (`cec2005`–`cec2022`), `enoppy` RWCO 2020 engineering suites (`eng-chemical`, `eng-process`, `eng-mechanical`), combinatorial routing (`tsp` via `tsp-core` + `cmenpy.tours`), and custom `cml.Problem`s.
-- **Extensible metrics**: `DEFAULT_METRICS` (including `ecdf_auc`), plus `@cml.metrics` and `@cml.metric` to add or replace per-cell metrics.
-- **Single-document exporters**: Every exporter (`export_benchmark_to_excel`, `export_benchmark_to_csv`, `export_benchmark_report`, `export_populations_to_hdf5`) writes **one consolidated output per benchmark** combining all `(Dim, Epoch, Pop_Size)` slices.
+Built-in optimizers (`PSO`, `GA`, `GWO`) come from `menzoo`, and custom `@cm.template` optimizers plug into `ALGORITHM_REGISTRY`. Benchmark domains stay strictly separated: `@cml.benchmark(kind=..., ndim=...)` enforces `BenchmarkKind` (`continuous`, `constrained`, `combinatorial`, `discrete`, `mixed`) and raises `cml.DimensionError` when a dimension does not match the suite (`opfunu`, `CEC2005`–`CEC2022`, `enoppy` RWCO 2020, or `tsp-core`).
 
 ## Installation
 
-Requires Python 3.11 to 3.15 and [`uv`](https://github.com/astral-sh/uv).
+Requires Python 3.11 to 3.15 and [`uv`](https://github.com/astral-sh/uv). From the repository root:
 
 ```bash
-# from the repository root
 uv sync --all-groups
 ```
 
-numba is an optional extra (`pip install "cmenlab[numba]"`) included in the `dev` group: expect up to a couple of seconds on first use per distinct `opfunu` function when batch-compiled, once per process.
+Optional numba acceleration (`pip install "cmenlab[numba]"`, already in the `dev` group) compiles batch kernels for `opfunu` once per process, which adds a couple of seconds on the first call to each distinct function.
 
 ## Quick start
 
@@ -38,52 +41,25 @@ for result in results:
     print(result.config.get("ndim"), result.config["epoch"], result.config["pop_size"], result.friedman_ranks)
 ```
 
+`results` contains one `BenchmarkResult` per `(ndim, epoch, pop_size)` slice. Passing any result list to `export_benchmark_to_excel`, `export_benchmark_to_csv`, `export_benchmark_report`, or `export_populations_to_hdf5` consolidates all slices into a single document.
+
 ## Documentation
 
 | Page | Covers |
 |---|---|
-| [User guide](docs/guide.md) | Typed `@cml.benchmark`, budgets, stopping criteria, search, pandas, single-document exporters, custom metrics and algorithms |
+| [User guide](docs/guide.md) | `@cml.benchmark`, budgets, stopping criteria, search, pandas views, exporters, custom metrics and algorithms |
 | [Architecture & Execution Model](docs/architecture.md) | Pipeline, `cmenpy` loop & decoders, NFE caps, parallelism and deterministic seeding |
 | [Problems & Benchmark Suites](docs/problems.md) | `BenchmarkKind`, `DimensionError`, `opfunu`, CEC2005–2022, RWCO 2020 (`eng-*`), `tsp-core` |
-| [Evaluation metrics](docs/metrics.md) | Formulas of every metric, ECDF and statistical tests |
-| [CEC specifications](docs/cec.md) | 50,000 NFE budget profiles, dimensions, multi-shift and stochastic functions |
+| [Evaluation metrics](docs/metrics.md) | Formulas for quality, cost, ECDF, diversity and statistical tests |
+| [CEC specifications](docs/cec.md) | 50,000 NFE budget profiles, dimension rules, multi-shift and stochastic functions |
 
-### Serving the documentation locally
-
-The Sphinx site (Alabaster theme) adds the API reference. Install the `docs` dependency group once:
-
-```bash
-uv sync --all-groups
-```
-
-Serve the documentation locally with live reload at <http://127.0.0.1:8000>:
+To serve the Sphinx docs locally with live reload at <http://127.0.0.1:8000> (requires the `docs` group from `uv sync --all-groups`):
 
 ```bash
 uv run sphinx-autobuild docs docs/_build/html --watch src --watch examples --ignore "*/__pycache__/*"
 ```
 
-Pages are rebuilt and the browser reloads when `docs/`, `src/` or `examples/` change. Use `--port 8001` if port 8000 is busy, and `Ctrl+C` to stop.
-
-To build static HTML once (open `docs/_build/html/index.html`):
-
-```bash
-uv run sphinx-build -b html docs docs/_build/html
-```
-
-## Examples
-
-Runnable scripts in [`examples/`](examples/) (`uv run python examples/<file>.py`; those that write output use `examples_output/`):
-
-| File | Shows |
-|---|---|
-| [`quickstart.py`](examples/quickstart.py) | `@cml.benchmark` + `cml.run` over a bundled suite |
-| [`custom_problem.py`](examples/custom_problem.py) | Your numba-vectorized objective as a `cml.Problem` |
-| [`custom_algorithm.py`](examples/custom_algorithm.py) | Custom `@cm.template` optimizer with a numba kernel |
-| [`search.py`](examples/search.py) | `search_problems` / `search_optimizer` and their filters |
-| [`custom_metrics.py`](examples/custom_metrics.py) | `@cml.metrics`: inherit, add (`@cml.metric`) and exclude metrics |
-| [`stop_criteria.py`](examples/stop_criteria.py) | `Stop(max_fe, max_time, max_early_stop, max_epoch)` and stop reasons |
-| [`parallel_populations.py`](examples/parallel_populations.py) | `n_jobs=-1` and full populations to HDF5 |
-| [`export_results.py`](examples/export_results.py) | `epoch`/`pop_size` profiles and Excel, CSV and HDF5 exporters |
+Pass `--port 8001` if port 8000 is busy, or build static HTML once into `docs/_build/html/index.html` with `uv run sphinx-build -b html docs docs/_build/html`.
 
 ## Development
 
