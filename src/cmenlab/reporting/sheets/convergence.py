@@ -9,8 +9,12 @@ import numpy as np
 from cmenlab.reporting.sheets.styles import (
     CENTER,
     LEFT,
+    PREFIX_ALIGNS,
+    PREFIX_FMTS,
+    PREFIX_HEADERS,
     RIGHT,
     add_table,
+    profile_prefix,
     sanitize,
     style_body,
     style_header,
@@ -59,20 +63,26 @@ def _trajectory_rows(prob_name: str, algo_name: str, st: ProblemAlgorithmStats) 
         ]
 
 
-# ref_algo is unused here; it is kept because every sheet writer shares the (wb, result, ref_algo) signature.
-def write(wb: Workbook, result: BenchmarkResult, _ref_algo: str) -> set[int]:
+# ref_algo is unused here; it is kept because every sheet writer shares the (wb, pairs, ref_algo) signature.
+def write(wb: Workbook, pairs: list[tuple[str, BenchmarkResult]], _ref_algo: str) -> set[int]:
+    multi = len(pairs) > 1
+    headers = [*(PREFIX_HEADERS if multi else []), *HEADERS]
+    aligns = [*(PREFIX_ALIGNS if multi else []), *ALIGNS]
+    fmts: list[str | None] = [*(PREFIX_FMTS if multi else []), *FMTS]
     ws = cast("Worksheet", wb.create_sheet(title="Convergence Trajectories"))
     ws.freeze_panes = "A2"
-    ws.append(HEADERS)
-    style_header(ws, 1, len(HEADERS))
+    ws.append(headers)
+    style_header(ws, 1, len(headers))
 
-    for prob_name, algo_dict in result.stats.items():
-        for algo_name, st in algo_dict.items():
-            if not st.mean_convergence:
-                continue
-            for row in _trajectory_rows(prob_name, algo_name, st):
-                ws.append(row)
-                style_body(ws, ws.max_row, ALIGNS, FMTS)
+    for label, res in pairs:
+        prefix = profile_prefix(label, res) if multi else []
+        for prob_name, algo_dict in res.stats.items():
+            for algo_name, st in algo_dict.items():
+                if not st.mean_convergence:
+                    continue
+                for row in _trajectory_rows(prob_name, algo_name, st):
+                    ws.append([*prefix, *row])
+                    style_body(ws, ws.max_row, aligns, fmts)
 
-    add_table(ws, "tblConvergence", 1, ws.max_row, len(HEADERS))
+    add_table(ws, "tblConvergence", 1, ws.max_row, len(headers))
     return set()

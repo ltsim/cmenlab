@@ -1,14 +1,8 @@
 """One trial: run a cmenpy template with ``solve``, its terminators and a ``Tracker``."""
 
 import dataclasses
-import sys
 from collections.abc import Callable, Mapping
 from typing import Any, TypedDict, cast
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
 
 import cmenpy as cm
 import numpy as np
@@ -58,12 +52,10 @@ class _EarlyStop(cm.BaseTerminator):  # type: ignore[misc]  # cmenpy is untyped 
     _last: float | None = dataclasses.field(default=None, repr=False)
     _repeated: int = dataclasses.field(default=0, repr=False)
 
-    @override
-    def start(self) -> None:
+    def start(self) -> None:  # ty: ignore[missing-override-decorator]
         self._last, self._repeated = None, 0
 
-    @override
-    def check(self, rec: EpochRecord, sense: Any) -> str | None:  # cmenpy's signature
+    def check(self, rec: EpochRecord, sense: Any) -> str | None:  # noqa: ARG002, ANN401  # ty: ignore[missing-override-decorator]
         if rec.epoch < 0:
             return None
         same = self._last is not None and abs(rec.best - self._last) <= _EARLY_STOP_EPSILON

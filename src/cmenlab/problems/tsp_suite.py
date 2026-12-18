@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import cmenpy as cm
 import numpy as np
 import tsplib
+from scipy.spatial.distance import cdist
 
 from cmenlab.problems.base import Problem
 
@@ -26,11 +27,6 @@ def _circle_coords(n: int, radius: float = 100.0) -> np.ndarray:
 def _grid_coords(rows: int, cols: int, step: float = 10.0) -> np.ndarray:
     xs, ys = np.meshgrid(np.arange(cols) * step, np.arange(rows) * step)
     return np.column_stack([xs.ravel(), ys.ravel()])
-
-
-def _euc_matrix(coords: np.ndarray) -> np.ndarray:
-    diff = coords[:, None, :] - coords[None, :, :]
-    return np.sqrt(np.sum(diff * diff, axis=-1))
 
 
 # Classic TSPLIB95 gr17 (17-city explicit symmetric matrix, known optimum = 2085).
@@ -130,9 +126,9 @@ def tsp_problem(
 
 
 def _builtin_tsp_instances() -> dict[str, tuple[np.ndarray, float]]:
-    circle12 = _euc_matrix(_circle_coords(12, radius=100.0))
+    circle12 = cdist((c := _circle_coords(12, radius=100.0)), c)
     circle12_opt = float(12 * 2.0 * 100.0 * math.sin(math.pi / 12))
-    grid16 = _euc_matrix(_grid_coords(4, 4, step=10.0))
+    grid16 = cdist((g := _grid_coords(4, 4, step=10.0)), g)
     grid16_opt = 160.0
     gr17 = _distance_matrix(tsplib.parse(_GR17_TSP))
     gr17_opt = 2085.0

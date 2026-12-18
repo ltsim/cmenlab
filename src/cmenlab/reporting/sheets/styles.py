@@ -13,6 +13,8 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 if TYPE_CHECKING:
     from openpyxl.worksheet.worksheet import Worksheet
 
+    from cmenlab.benchmarking.runner import BenchmarkResult
+
 TITLE = Font(name="Calibri", size=14, bold=True, color="1F497D")
 HEADER = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
 BOLD = Font(name="Calibri", size=10, bold=True)
@@ -24,7 +26,6 @@ FOOTNOTE = Font(name="Calibri", size=9, italic=True)
 FILL_HEADER = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
 FILL_SUB = PatternFill(start_color="DCE6F1", end_color="DCE6F1", fill_type="solid")
 FILL_BEST = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
-FILL_ZEBRA = PatternFill(start_color="F9FAFB", end_color="F9FAFB", fill_type="solid")
 
 _side = Side(style="thin", color="D9D9D9")
 BORDER = Border(left=_side, right=_side, top=_side, bottom=_side)
@@ -33,6 +34,21 @@ CENTER = Alignment(horizontal="center", vertical="center")
 LEFT = Alignment(horizontal="left", vertical="center")
 RIGHT = Alignment(horizontal="right", vertical="center")
 WRAP = Alignment(horizontal="left", vertical="center", wrap_text=True)
+
+PREFIX_HEADERS = ["Profile", "Dim", "Epoch", "Pop_Size"]
+PREFIX_ALIGNS = [LEFT, CENTER, CENTER, CENTER]
+PREFIX_FMTS: list[str | None] = [None, "#,##0", "#,##0", "#,##0"]
+
+
+def profile_prefix(label: str, result: BenchmarkResult) -> list[object]:
+    """Leading ``(Profile, Dim, Epoch, Pop_Size)`` values shared by multi-profile tables."""
+    ndim = result.config.get("ndim")
+    if isinstance(ndim, int) and not isinstance(ndim, bool):
+        dim: int | str = ndim
+    else:
+        dims = {st.ndim for algo_dict in result.stats.values() for st in algo_dict.values()}
+        dim = next(iter(dims)) if len(dims) == 1 else ",".join(str(d) for d in sorted(dims)) if dims else ""
+    return [label, dim, sanitize(result.config.get("epoch")), sanitize(result.config.get("pop_size"))]
 
 
 Highlight = Literal["both", "bold", "fill"]

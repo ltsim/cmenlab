@@ -5,13 +5,18 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from cmenlab.benchmarking.metrics import WilcoxonComparison
+from cmenlab.reporting._meta import ref_algorithm
 from cmenlab.reporting.sheets.styles import (
     CENTER,
     LEFT,
+    PREFIX_ALIGNS,
+    PREFIX_FMTS,
+    PREFIX_HEADERS,
     RIGHT,
     Highlight,
     add_table,
     best_style,
+    profile_prefix,
     sanitize,
     style_body,
     style_header,
@@ -61,10 +66,17 @@ def _row(prob_name: str, algo_name: str, comp: object) -> list[object]:
     ]
 
 
-def write(wb: Workbook, result: BenchmarkResult, ref_algo: str, *, highlight: Highlight) -> set[int]:
+def write(
+    wb: Workbook, pairs: list[tuple[str, BenchmarkResult]], ref_algo: str, *, highlight: Highlight
+) -> set[int]:
+    multi = len(pairs) > 1
+    p_headers = PREFIX_HEADERS if multi else []
+    p_aligns = PREFIX_ALIGNS if multi else []
+    p_fmts: list[str | None] = PREFIX_FMTS if multi else []
     ws = cast("Worksheet", wb.create_sheet(title="Wilcoxon Analysis"))
-    ws.freeze_panes = "C2"
+    ws.freeze_panes = "G2" if multi else "C2"
     headers = [
+        *p_headers,
         "Problem",
         "Baseline_Algorithm",
         f"{ref_algo}_Mean",
@@ -81,23 +93,29 @@ def write(wb: Workbook, result: BenchmarkResult, ref_algo: str, *, highlight: Hi
     ]
     ws.append(headers)
     style_header(ws, 1, len(headers))
+    aligns = [*p_aligns, *ALIGNS]
+    fmts: list[str | None] = [*p_fmts, *FMTS]
+    offset = len(p_headers)
 
-    for prob_name, algo_dict in result.wilcoxon_results.items():
-        for algo_name, comp in algo_dict.items():
-            if algo_name == ref_algo:
-                continue
-            data = _row(prob_name, algo_name, comp)
-            ws.append(data)
-            r = ws.max_row
-            style_body(ws, r, ALIGNS, FMTS)
-            for ci in (11, 13):
-                if data[ci - 1] == "+":
-                    cell = ws.cell(row=r, column=ci)
-                    font, fill = best_style(highlight)
-                    if font:
-                        cell.font = font
-                    if fill:
-                        cell.fill = fill
+    for label, res in pairs:
+        prefix = profile_prefix(label, res) if multi else []
+        r_ref = ref_algorithm(res) if multi else ref_algo
+        for prob_name, algo_dict in res.wilcoxon_results.items():
+            for algo_name, comp in algo_dict.items():
+                if algo_name == r_ref:
+                    continue
+                data = [*prefix, *_row(prob_name, algo_name, comp)]
+                ws.append(data)
+                r = ws.max_row
+                style_body(ws, r, aligns, fmts)
+                for ci in (offset + 11, offset + 13):
+                    if data[ci - 1] == "+":
+                        cell = ws.cell(row=r, column=ci)
+                        font, fill = best_style(highlight)
+                        if font:
+                            cell.font = font
+                        if fill:
+                            cell.fill = fill
 
     add_table(ws, "tblWilcoxon", 1, ws.max_row, len(headers))
     return set()

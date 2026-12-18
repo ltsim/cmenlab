@@ -5,12 +5,14 @@ from __future__ import annotations
 import subprocess
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, SupportsInt, cast
 
 from cmenlab.measures.dynamics import STOP_VALUE_PREFIX
 from cmenlab.measures.registry import DEFAULT_METRICS
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from cmenlab.benchmarking.runner import BenchmarkResult
 
 # Shared 26 scalar metric columns between CSV (detailed_metrics.csv) and Excel (Detailed Metrics).
@@ -42,6 +44,20 @@ DETAIL_COLUMNS: tuple[tuple[str, str], ...] = (
     ("Exploitation_%", "mean_exploitation_pct"),
     ("Stagnation_Epochs", "stagnation_epochs"),
 )
+
+
+def cfg_int(cfg: Mapping[str, object], key: str, default: int = 0) -> int:
+    """Read an integer config field, falling back to ``default`` when absent or ``None``."""
+    raw = cfg.get(key)
+    return default if raw is None else int(cast("str | SupportsInt", raw))
+
+
+def result_dim(result: BenchmarkResult) -> int | str:
+    """Single problem dimension for ``result``: config ``ndim``, else unique stats ``ndim``, else ``""``."""
+    if (raw := result.config.get("ndim")) is not None:
+        return int(cast("str | SupportsInt", raw))
+    dims = {st.ndim for algo_dict in result.stats.values() for st in algo_dict.values()}
+    return next(iter(dims)) if len(dims) == 1 else ""
 
 
 def ref_algorithm(result: BenchmarkResult) -> str:

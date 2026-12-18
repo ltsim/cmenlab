@@ -129,6 +129,17 @@ class ScalarMetric:
         return {} if value is None else {self.name: float(value)}
 
 
+@dataclass(frozen=True)
+class DictMetric:
+    """Metric producing a dictionary of named values under `name`."""
+
+    name: str
+    fn: Callable[[Sequence[TrialRecord], MetricContext], dict[str, float]]
+
+    def compute(self, trials: Sequence[TrialRecord], ctx: MetricContext) -> dict[str, float]:
+        return self.fn(trials, ctx)
+
+
 def fitness_array(trials: Sequence[TrialRecord]) -> np.ndarray:
     return np.asarray([t.fitness for t in trials], dtype=float)
 

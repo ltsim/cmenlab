@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, SupportsInt, cast
+from typing import TYPE_CHECKING
+
+from cmenlab.reporting._meta import cfg_int
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from cmenlab.benchmarking.runner import BenchmarkResult
 
 
@@ -18,12 +18,10 @@ def as_result_list(value: BenchmarkResult | Sequence[BenchmarkResult]) -> list[B
 
 def profile_label(result: BenchmarkResult) -> str:
     """``[D{ndim}_]E{epoch}xP{pop_size}`` from the scalar config values of one result."""
-    epoch = int(cast("str | SupportsInt", result.config.get("epoch", 0)))
-    pop_size = int(cast("str | SupportsInt", result.config.get("pop_size", 0)))
-    raw_ndim = result.config.get("ndim")
-    if raw_ndim is not None:
-        ndim = int(cast("str | SupportsInt", raw_ndim))
-        return f"D{ndim}_E{epoch}xP{pop_size}"
+    epoch = cfg_int(result.config, "epoch")
+    pop_size = cfg_int(result.config, "pop_size")
+    if result.config.get("ndim") is not None:
+        return f"D{cfg_int(result.config, 'ndim')}_E{epoch}xP{pop_size}"
     return f"E{epoch}xP{pop_size}"
 
 
@@ -37,8 +35,3 @@ def labelled(results: list[BenchmarkResult]) -> list[tuple[str, BenchmarkResult]
             f"Duplicate profile labels {duplicates}: give each result a distinct ndim/epoch/pop_size"
         )
     return pairs
-
-
-def suffixed(path: Path, label: str) -> Path:
-    """``results.xlsx`` + ``E100xP500`` -> ``results_E100xP500.xlsx``."""
-    return path.with_name(f"{path.stem}_{label}{path.suffix}")

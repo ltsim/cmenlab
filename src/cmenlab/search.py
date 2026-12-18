@@ -100,7 +100,7 @@ def _resolve_opfunu_scalable(ndim: int, *, strict_dims: bool) -> list[Problem]:
     return problems
 
 
-def _resolve_group(  # noqa: C901, PLR0911, PLR0912  # group dispatch table
+def _resolve_group(  # noqa: C901, PLR0911  # group dispatch table
     group: str,
     ndim: int | None,
     *,
@@ -126,29 +126,17 @@ def _resolve_group(  # noqa: C901, PLR0911, PLR0912  # group dispatch table
         return get_opfunu_suite(["Ackley01", "ShiftedAckley"], ndim=d)
     if group in CEC_EDITIONS:
         return get_cec_edition_suite(group, ndim=ndim, selected_names=names, strict_dims=strict_dims)
-    if group in ENOPPY_GROUPS:
+    if group in _CONSTRAINED_GROUPS or group in _COMBINATORIAL_GROUPS:
         if ndim is not None and strict_dims:
-            raise DimensionError(
-                f"Engineering group {group!r} has fixed physical dimensions and does not accept ndim={ndim}"
-            )
-        return get_enoppy_group(group)
-    if group in ("eng", "enoppy-all", "all-enoppy"):
-        if ndim is not None and strict_dims:
-            raise DimensionError(
-                f"Engineering group {group!r} has fixed physical dimensions and does not accept ndim={ndim}"
-            )
-        return get_all_enoppy_suite()
-    if group == "enoppy":
-        if ndim is not None and strict_dims:
-            raise DimensionError(
-                f"Engineering group {group!r} has fixed physical dimensions and does not accept ndim={ndim}"
-            )
-        return get_enoppy_suite(selected_names=list(names) if names is not None else None)
-    if group in _COMBINATORIAL_GROUPS:
-        if ndim is not None and strict_dims:
-            raise DimensionError(
-                f"Combinatorial group {group!r} has fixed instance sizes and does not accept ndim={ndim}"
-            )
+            label = "Combinatorial" if group in _COMBINATORIAL_GROUPS else "Engineering"
+            noun = "instance sizes" if group in _COMBINATORIAL_GROUPS else "physical dimensions"
+            raise DimensionError(f"{label} group {group!r} has fixed {noun} and does not accept ndim={ndim}")
+        if group in ENOPPY_GROUPS:
+            return get_enoppy_group(group)
+        if group in ("eng", "enoppy-all", "all-enoppy"):
+            return get_all_enoppy_suite()
+        if group == "enoppy":
+            return get_enoppy_suite(selected_names=list(names) if names is not None else None)
         return get_tsp_suite(selected_names=names, path=tsp_path)
     return load_problem_suite(
         suite_type=group,
@@ -206,16 +194,6 @@ class ProblemQuery:
     def __getitem__(self, item: int) -> Problem: ...
     def __getitem__(self, item: slice | int) -> ProblemQuery | Problem:
         if isinstance(item, slice):
-            if self.slice_spec is not None:
-                # Composing two slices lazily is rare; resolve when chained.
-                return ProblemQuery(
-                    groups=self.groups,
-                    kind=self.kind,
-                    names=self.names,
-                    exclude=self.exclude,
-                    slice_spec=item,
-                    tsp_path=self.tsp_path,
-                )
             return ProblemQuery(
                 groups=self.groups,
                 kind=self.kind,

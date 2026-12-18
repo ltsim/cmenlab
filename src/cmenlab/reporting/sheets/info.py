@@ -10,10 +10,16 @@ from cmenlab.reporting._meta import git_dirty, git_sha, pkg_version
 from cmenlab.reporting.sheets.styles import (
     BOLD,
     BORDER,
+    CENTER,
     LEFT,
+    PREFIX_ALIGNS,
+    PREFIX_FMTS,
+    PREFIX_HEADERS,
     REGULAR,
     WRAP,
+    profile_prefix,
     sanitize,
+    style_body,
     style_header,
 )
 
@@ -26,31 +32,27 @@ if TYPE_CHECKING:
 INFO_VALUE_WIDTH = 55  # applied by the assembler after its autowidth pass, which would otherwise overwrite it
 
 
-def _format_stop(stop: object) -> str:
+def _format_stop(stop: object, *, short: bool = False) -> str:
     """``{"max_fe": 5000}`` -> ``max_fe=5000``; an empty rule set means exact NFE."""
     if isinstance(stop, Mapping):
         if not stop:
-            return "none (exact NFE = (epoch + 1) x pop_size)"
+            return "none (exact NFE)" if short else "none (exact NFE = (epoch + 1) x pop_size)"
         return ", ".join(f"{key}={stop[key]}" for key in sorted(stop, key=str))
     return str(stop)
 
 
-def write(wb: Workbook, result: BenchmarkResult, ref_algo: str) -> set[int]:
+def write(wb: Workbook, pairs: list[tuple[str, BenchmarkResult]], ref_algo: str) -> set[int]:
     ws = cast("Worksheet", wb.create_sheet(title="Benchmark Info"))
     ws.append(["Setting", "Value"])
     style_header(ws, 1, 2)
 
-    cfg = result.config
+    cfg = pairs[0][1].config
     algorithms = list(cast("list[str]", cfg.get("algorithms", [])))
     info_data: list[tuple[str, object]] = [
         ("Date & Time", datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")),
         ("Suite", cfg.get("suite", "Custom")),
         ("Benchmark Kind", str(cfg.get("kind", "continuous"))),
-        *(
-            [("Dimension (ndim)", str(cfg["ndim"]))]
-            if cfg.get("ndim") is not None
-            else []
-        ),
+        *([("Dimension (ndim)", str(cfg["ndim"]))] if cfg.get("ndim") is not None else []),
         ("Epochs", cfg.get("epoch")),
         ("Population Size", cfg.get("pop_size")),
         ("Number of Trials", cfg.get("n_trials")),
@@ -96,4 +98,28 @@ def write(wb: Workbook, result: BenchmarkResult, ref_algo: str) -> set[int]:
         c2 = ws.cell(row=idx, column=2)
         c2.font, c2.border, c2.alignment = REGULAR, BORDER, WRAP
 
-    return set()
+    if len(pairs) <= 1:
+        return set()
+    ws.append([])
+    ws.append(["Profiles"])
+    title_row = ws.max_row
+    ws.cell(row=title_row, column=1).font = BOLD
+    headers = [*PREFIX_HEADERS, "Suite", "Kind", "n_trials", "n_problems", "Stop"]
+    ws.append(headers)
+    style_header(ws, ws.max_row, len(headers))
+    aligns = [*PREFIX_ALIGNS, LEFT, CENTER, CENTER, CENTER, LEFT]
+    fmts: list[str | None] = [*PREFIX_FMTS, None, None, "#,##0", "#,##0", None]
+    for label, res in pairs:
+        rcfg = res.config
+        ws.append(
+            [
+                *profile_prefix(label, res),
+                rcfg.get("suite", "Custom"),
+                str(rcfg.get("kind", "continuous")),
+                sanitize(rcfg.get("n_trials")),
+                sanitize(rcfg.get("n_problems")),
+                _format_stop(rcfg.get("stop", {}), short=True),
+            ]
+        )
+        style_body(ws, ws.max_row, aligns, fmts)
+    return {title_row}

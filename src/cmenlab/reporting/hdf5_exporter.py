@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple, Self, SupportsFloat, SupportsInt, 
 import h5py
 import numpy as np
 
-from cmenlab.reporting._meta import git_sha
+from cmenlab.reporting._meta import cfg_int, git_sha
 from cmenlab.reporting._profiles import as_result_list, labelled
 
 if TYPE_CHECKING:
@@ -74,10 +74,10 @@ def export_populations_to_hdf5(
         else:
             for label, res in pairs:
                 prof_grp = h5.create_group(label)
-                prof_grp.attrs["epoch"] = int(cast("str | SupportsInt", res.config.get("epoch", 0)))
-                prof_grp.attrs["pop_size"] = int(cast("str | SupportsInt", res.config.get("pop_size", 0)))
-                if (raw_ndim := res.config.get("ndim")) is not None:
-                    prof_grp.attrs["ndim"] = int(cast("str | SupportsInt", raw_ndim))
+                prof_grp.attrs["epoch"] = cfg_int(res.config, "epoch")
+                prof_grp.attrs["pop_size"] = cfg_int(res.config, "pop_size")
+                if res.config.get("ndim") is not None:
+                    prof_grp.attrs["ndim"] = cfg_int(res.config, "ndim")
                 _write_result_problems(prof_grp, res, compression)
 
     manifest = Path(manifest_path) if manifest_path is not None else (out.parent / "manifest.jsonl")
@@ -209,18 +209,32 @@ def _stats_problem_info(prob_stats: Mapping[str, ProblemAlgorithmStats]) -> tupl
     return str(first.problem_category), int(first.ndim), float(first.f_global)
 
 
+def _run_meta(cfg: Mapping[str, object]) -> dict[str, object]:
+    """Shared run config fields written to both HDF5 root attrs and manifest JSONL records."""
+    return {
+        "suite": str(cfg.get("suite", "Custom")),
+        "epoch": cfg_int(cfg, "epoch"),
+        "pop_size": cfg_int(cfg, "pop_size"),
+        "n_trials": cfg_int(cfg, "n_trials"),
+        "seed_base": cfg_int(cfg, "seed_base"),
+        "stop": cfg.get("stop", {}),
+        "algorithms": list(cast("list[str]", cfg.get("algorithms", []))),
+    }
+
+
 def _write_root_attrs(h5: h5py.File, cfg: Mapping[str, object], stamp: _RunStamp) -> None:
+    meta = _run_meta(cfg)
     h5.attrs["run_id"] = stamp.run_id
     h5.attrs["created_at"] = stamp.created_at
     h5.attrs["git_sha"] = stamp.git_sha
-    h5.attrs["suite"] = str(cfg.get("suite", "Custom"))
-    h5.attrs["epoch"] = int(cast("str | SupportsInt", cfg.get("epoch", 0)))
-    h5.attrs["pop_size"] = int(cast("str | SupportsInt", cfg.get("pop_size", 0)))
-    h5.attrs["n_trials"] = int(cast("str | SupportsInt", cfg.get("n_trials", 0)))
-    h5.attrs["seed_base"] = int(cast("str | SupportsInt", cfg.get("seed_base", 0)))
+    h5.attrs["suite"] = meta["suite"]
+    h5.attrs["epoch"] = meta["epoch"]
+    h5.attrs["pop_size"] = meta["pop_size"]
+    h5.attrs["n_trials"] = meta["n_trials"]
+    h5.attrs["seed_base"] = meta["seed_base"]
     h5.attrs["exact_nfe"] = bool(cfg.get("exact_nfe", True))
-    h5.attrs["stop"] = json.dumps(cfg.get("stop", {}), sort_keys=True)
-    h5.attrs["algorithms"] = json.dumps(list(cast("list[str]", cfg.get("algorithms", []))))
+    h5.attrs["stop"] = json.dumps(meta["stop"], sort_keys=True)
+    h5.attrs["algorithms"] = json.dumps(meta["algorithms"])
 
 
 def _write_problem_attrs(p_grp: h5py.Group, category: str, ndim: int, f_global: float) -> None:
@@ -268,14 +282,8 @@ def _append_manifest(  # noqa: PLR0913  # record fields are passed explicitly
         "run_id": stamp.run_id,
         "timestamp": stamp.created_at,
         "git_sha": stamp.git_sha,
-        "suite": str(cfg.get("suite", "Custom")),
-        "epoch": int(cast("str | SupportsInt", cfg.get("epoch", 0))),
-        "pop_size": int(cast("str | SupportsInt", cfg.get("pop_size", 0))),
-        "n_trials": int(cast("str | SupportsInt", cfg.get("n_trials", 0))),
-        "seed_base": int(cast("str | SupportsInt", cfg.get("seed_base", 0))),
-        "stop": cfg.get("stop", {}),
+        **_run_meta(cfg),
         "ndims": ndims,
-        "algorithms": list(cast("list[str]", cfg.get("algorithms", []))),
         "problems": problems,
         "h5_path": str(out),
     }
