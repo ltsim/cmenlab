@@ -1,34 +1,43 @@
-"""Parallel run (one process per trial) saving every population to HDF5."""
+"""Parallel run saving full population traces alongside benchmark results in HDF5."""
 
 from pathlib import Path
 
 import h5py
+import menzoo as mz
 
 import cmenlab as cml
 
 OUT = Path("examples_output")
+H5_PATH = OUT / "populations.h5"
 
+PSO = mz.get_optimizer("PSO")
+GWO = mz.get_optimizer("GreyWolfOptimizer")
+GA = mz.get_optimizer("GA")
 
-@cml.benchmark(kind="continuous", ndim=10, seed=42)
-class Parallel:
-    algorithms = "PSO", "GWO", "GA"
-    problems = cml.search_problems("math")[:4]
+prof = cml.profile(
+    algorithms={"PSO": PSO, "GWO": GWO, "GA": GA},
+    problems=cml.search_problems("math")[:4],
+    kind="continuous",
+    ndim=10,
+    name="Parallel",
+)
 
-
-result = cml.run(
-    Parallel,
+bench = cml.create(
+    prof,
     epoch=30,
-    pop_size=20,
-    n_trials=3,
-    n_jobs=-1,  # all cores; n_jobs=1 runs sequentially and gives identical results for the same seed
-    populations=OUT / "populations.h5",  # written incrementally by the parent process
+    population=20,
+    trials=3,
+    seed=42,
+    save_populations=True,  # disabled by default; enable to persist full traces in HDF5
     population_dtype="float32",
     population_stride=2,  # keep every 2nd epoch
 )
-print(result.to_dataframe()["mean"].unstack("algorithm"))  # problems x algorithms
 
-with h5py.File(OUT / "populations.h5", "r") as f:
-    prob = next(iter(f))
-    trial = f[prob]["GWO"]["trial_000"]
-    print(prob, "positions", trial["positions"].shape, "(epochs, pop, dim)")
-    print("pop_sizes", trial["pop_sizes"][:3], "best", trial["global_best_fit"][-1])
+# mode="auto" picks multithread on free-threaded Python and multiprocess on GIL Python.
+results = bench.execute(njobs=-1, mode="auto", path=H5_PATH)
+print(results.to_dataframe()["mean"].unstack("algorithm"))  # problems x algorithms
+
+with h5py.File(H5_PATH, "r") as f:
+    pops = f.get("populations", f)
+    print("HDF5 top-level keys:", list(f.keys()))
+    print("population groups:", list(pops.keys())[:4])

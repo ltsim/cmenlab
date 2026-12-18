@@ -1,5 +1,6 @@
 """Your own objective as a numba-vectorized `cml.Problem`."""
 
+import menzoo as mz
 import numba as nb
 import numpy as np
 
@@ -26,12 +27,15 @@ problem = cml.Problem(
     x_global=np.full(DIM, 3.0),
 )
 
+GWO = mz.get_optimizer("GreyWolfOptimizer")
+PSO = mz.get_optimizer("PSO")
 
-@cml.benchmark(kind="continuous", seed=42)
-class MyProblem:
-    algorithms = "GWO", "PSO"
-    problems = (problem,)
+prof = cml.profile(
+    algorithms={"GWO": GWO, "PSO": PSO},
+    problems=(problem,),
+    kind="continuous",
+    name="MyProblem",
+)
 
-
-result = cml.run(MyProblem, epoch=40, pop_size=20, n_trials=3)
-print(result.to_dataframe()[["best", "mean", "err_mean", "success_rate_pct", "ert"]])
+results = cml.create(prof, epoch=40, population=20, trials=3, seed=42).execute()
+print(results.to_dataframe()[["best", "mean", "err_mean", "success_rate_pct", "ert"]])

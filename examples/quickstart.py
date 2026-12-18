@@ -1,21 +1,28 @@
-"""Quickstart: declare a typed benchmark, run across dimensions, print metrics and ECDF."""
+"""Quickstart: define a profile, create a benchmark, execute across dimensions, print metrics and ECDF."""
 
+import menzoo as mz
 import pandas as pd
 
 import cmenlab as cml
 
+GWO = mz.get_optimizer("GreyWolfOptimizer")
+PSO = mz.get_optimizer("PSO")
+GA = mz.get_optimizer("GA")
 
-@cml.benchmark(kind="continuous", ndim=(5, 10), seed=42)
-class Quick:
-    algorithms = "GWO", "PSO", "GA"  # first one is the reference for Wilcoxon tests
-    problems = cml.search_problems("quick")  # Ackley01 & ShiftedAckley resolved at 5D and 10D
+prof = cml.profile(
+    algorithms={"GWO": GWO, "PSO": PSO, "GA": GA},  # first one is the reference for Wilcoxon tests
+    problems=cml.search_problems("quick"),  # Ackley01 & ShiftedAckley resolved at 5D and 10D
+    kind="continuous",
+    ndim=(5, 10),
+    name="Quick",
+)
 
-
-results = cml.run(Quick, epoch=(20, 40), pop_size=(40, 20), n_trials=2)
+bench = cml.create(prof, epoch=(20, 40), population=(40, 20), trials=2, seed=42)
+results = bench.execute(njobs=-1)
 pd.options.display.float_format = "{:.3e}".format
 
 print(
-    cml.to_dataframe(results)[["mean", "std", "ecdf_auc", "friedman_rank", "wilcoxon_sign"]]
+    results.to_dataframe()[["mean", "std", "ecdf_auc", "friedman_rank", "wilcoxon_sign"]]
 )  # MultiIndex: (ndim, epoch, pop_size, problem, algorithm)
 print("Last slice Friedman ranks:\n", results[-1].ranks())
 print("Last slice ECDF tail:\n", results[-1].ecdf().tail(6))
