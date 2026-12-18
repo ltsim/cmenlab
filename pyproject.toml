@@ -6,7 +6,10 @@ readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE.md"]
 authors = [
-    { name = "LTSIM", email = "tsim@cucei.udg.mx" },
+    { name = "ltsim", email = "tsim@cucei.udg.mx" },
+]
+maintainers = [
+    { name = "Diego-Sealtiel Valderrama", email = "sealtielfreak@yandex.com" },
 ]
 keywords = [
     "metaheuristics",
