@@ -9,7 +9,6 @@ from __future__ import annotations
 import csv
 import math
 import re
-from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias, get_args
@@ -25,6 +24,8 @@ from cmenlab.reporting.sheets.charts import CHART_KINDS, ChartKind
 from cmenlab.reporting.sheets.styles import PREFIX_HEADERS, Highlight, profile_prefix
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
     from openpyxl import Workbook
 
     from cmenlab.benchmarking.metrics import ProblemAlgorithmStats
@@ -146,10 +147,8 @@ def _write_convergence_csvs(pairs: list[tuple[str, BenchmarkResult]], out_dir: P
 
 
 def _normalize_results(
-    result: BenchmarkResult | Sequence[BenchmarkResult],
+    result: BenchmarkResult | Sequence[BenchmarkResult] | str | Path,
 ) -> list[tuple[str, BenchmarkResult]]:
-    if not isinstance(result, Sequence):
-        return [("", result)]
     results = as_result_list(result)
     if not results:
         raise ValueError("result sequence must not be empty")
@@ -157,7 +156,7 @@ def _normalize_results(
 
 
 def export_benchmark_report(
-    result: BenchmarkResult | Sequence[BenchmarkResult],
+    result: BenchmarkResult | Sequence[BenchmarkResult] | str | Path,
     output_dir: str | Path = "benchmark_report",
     *,
     highlight: Highlight = "both",
@@ -184,7 +183,7 @@ def export_benchmark_report(
 
 
 def export_benchmark_to_excel(
-    result: BenchmarkResult | Sequence[BenchmarkResult],
+    result: BenchmarkResult | Sequence[BenchmarkResult] | str | Path,
     output_path: str | Path = "benchmark_results.xlsx",
     *,
     highlight: Highlight = "both",
