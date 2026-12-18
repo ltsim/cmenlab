@@ -9,19 +9,39 @@
 ![Testing](https://img.shields.io/github/actions/workflow/status/ltsim/cmenlab/test.yml?style=flat-square&logo=pytest&label=Testing)
 ![Typed](https://img.shields.io/github/actions/workflow/status/ltsim/cmenlab/type.yml?style=flat-square&logo=python&label=Typed)
 
-**cmenlab** benchmarks metaheuristic optimizers on top of [`cmenpy`](https://pypi.org/project/cmenpy/), [`menzoo`](https://pypi.org/project/menzoo/), and [`tsp-core`](https://pypi.org/project/tsp-core/). There is no CLI—you declare a benchmark class in Python (`import cmenlab as cml`), run trials across dimensions and `(epoch, pop_size)` budgets, compute per-cell metrics and hypothesis tests (Wilcoxon rank-sum, Friedman, Holm-Bonferroni), and write the whole run to one consolidated Excel, CSV, split-report, or HDF5 output.
+**cmenlab** is a Python laboratory for reproducible benchmarking and statistical ranking of metaheuristic optimization algorithms. It brings algorithm execution, standardized problem suites, performance measurement, and reporting together under one experimental workflow.
 
-Built-in optimizers (`PSO`, `GA`, `GWO`) come from `menzoo`, and custom `@cm.template` optimizers plug into `ALGORITHM_REGISTRY`. Benchmark domains stay strictly separated: `@cml.benchmark(kind=..., ndim=...)` enforces `BenchmarkKind` (`continuous`, `constrained`, `combinatorial`, `discrete`, `mixed`) and raises `cml.DimensionError` when a dimension does not match the suite (`opfunu`, `CEC2005`–`CEC2022`, `enoppy` RWCO 2020, or `tsp-core`).
+## Description
+
+Benchmarks are declared as Python classes rather than run through a CLI or ad-hoc scripts. Each class isolates a single optimization domain, fixes evaluation budgets and stopping rules, and runs independent trials under controlled seeds so results stay directly comparable across dimensions, populations, and epochs.
+
+Use `cmenlab` when you need to compare optimizers fairly, run non-parametric hypothesis tests (Wilcoxon, Friedman, Holm-Bonferroni), inspect per-cell quality and diversity metrics, or export an entire study into a consolidated Excel, CSV, or HDF5 report.
+
+## Dependencies
+
+`cmenlab` relies on [`cmenpy`](https://github.com/ltsim/cmenpy) as the execution engine for implementing and running optimization algorithms, and [`menzoo`](https://github.com/ltsim/menzoo) as the library of metaheuristic optimizers. To apply benchmark tests across domains, it uses [`opfunu-core`](https://github.com/ltsim/opfunu-core) for continuous mathematical and CEC functions, [`enoppy-core`](https://github.com/ltsim/enoppy-core) for constrained engineering problems (RWCO 2020), and [`tsp-core`](https://github.com/ltsim/tsp-core) for combinatorial Traveling Salesman Problem instances.
+
+For analysis and reporting, it uses `pandas` to structure metrics and results, `openpyxl` to generate Excel workbooks, and `h5py` (HDF5) to store run data and population traces. Optional `numba` support accelerates batch evaluations with JIT-compiled kernels.
 
 ## Installation
 
-Requires Python 3.11 to 3.14 and [`uv`](https://github.com/astral-sh/uv). From the repository root:
+Requires Python 3.11 to 3.14. Version `2026a0` is an alpha pre-release on PyPI, so pass `--pre`:
+
+```bash
+pip install --pre cmenlab
+```
+
+With optional numba acceleration for `opfunu` batch kernels (first call per distinct function compiles once per process):
+
+```bash
+pip install --pre "cmenlab[numba]"
+```
+
+For development from the repository root, using [`uv`](https://github.com/astral-sh/uv):
 
 ```bash
 uv sync --all-groups
 ```
-
-Optional numba acceleration (`pip install "cmenlab[numba]"`, already in the `dev` group) compiles batch kernels for `opfunu` once per process, which adds a couple of seconds on the first call to each distinct function.
 
 ## Quick start
 
@@ -41,25 +61,17 @@ for result in results:
     print(result.config.get("ndim"), result.config["epoch"], result.config["pop_size"], result.friedman_ranks)
 ```
 
-`results` contains one `BenchmarkResult` per `(ndim, epoch, pop_size)` slice. Passing any result list to `export_benchmark_to_excel`, `export_benchmark_to_csv`, `export_benchmark_report`, or `export_populations_to_hdf5` consolidates all slices into a single document.
+`results` holds one `BenchmarkResult` per `(ndim, epoch, pop_size)` slice. Pass the list to `export_benchmark_to_excel`, `export_benchmark_to_csv`, `export_benchmark_report`, or `export_populations_to_hdf5` to write all slices into one output.
 
 ## Documentation
 
-| Page | Covers |
-|---|---|
-| [User guide](docs/guide.md) | `@cml.benchmark`, budgets, stopping criteria, search, pandas views, exporters, custom metrics and algorithms |
-| [Architecture & Execution Model](docs/architecture.md) | Pipeline, `cmenpy` loop & decoders, NFE caps, parallelism and deterministic seeding |
-| [Problems & Benchmark Suites](docs/problems.md) | `BenchmarkKind`, `DimensionError`, `opfunu`, CEC2005–2022, RWCO 2020 (`eng-*`), `tsp-core` |
-| [Evaluation metrics](docs/metrics.md) | Formulas for quality, cost, ECDF, diversity and statistical tests |
-| [CEC specifications](docs/cec.md) | 50,000 NFE budget profiles, dimension rules, multi-shift and stochastic functions |
+Full documentation is available at <https://ltsim.github.io/cmenlab/>. It covers declaring benchmarks with `@cml.benchmark`, configuring budgets and stopping rules, exploring the problem suites (`opfunu`, CEC2005–2022, RWCO 2020, and `tsp-core`), evaluation metrics and statistical tests, and exporting consolidated results to Excel, CSV, or HDF5.
 
-To serve the Sphinx docs locally with live reload at <http://127.0.0.1:8000> (requires the `docs` group from `uv sync --all-groups`):
+To preview the Sphinx docs locally with live reload (after `uv sync --all-groups`):
 
 ```bash
 uv run sphinx-autobuild docs docs/_build/html --watch src --watch examples --ignore "*/__pycache__/*"
 ```
-
-Pass `--port 8001` if port 8000 is busy, or build static HTML once into `docs/_build/html/index.html` with `uv run sphinx-build -b html docs docs/_build/html`.
 
 ## Development
 
@@ -69,7 +81,7 @@ uv run ruff check .
 uv run ty check
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and [AGENTS.md](AGENTS.md) for the repository layout.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 
 ## Project
 
