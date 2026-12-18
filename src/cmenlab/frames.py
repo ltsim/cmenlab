@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import math
 from dataclasses import fields
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pandas as pd
 
-from cmenlab.benchmarking.runner import BenchmarkResult
 from cmenlab.measures.base import MetricContext, ProblemAlgorithmStats, TrialRecord
 from cmenlab.measures.cost import _resolve_nfe_grid, ecdf_curve
 from cmenlab.reporting._meta import cfg_int, extra_value_keys, stop_reasons_text
+from cmenlab.reporting._profiles import as_result_list
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
     import numpy as np
+
+    from cmenlab.benchmarking.runner import BenchmarkResult
 
 
 # Per-cell scalars only: trajectories, raw trial lists and the `values` dict are not columns.
@@ -27,6 +30,23 @@ _SCALARS = [
     and not f.name.startswith(("trials_", "mean_convergence", "mean_nfe_trajectory"))
     and not f.name.endswith("_trajectory")
 ]
+
+
+def _has_multi_dims(results: list[BenchmarkResult]) -> bool:
+    return len({res.config.get("ndim") for res in results if res.config.get("ndim") is not None}) > 1
+
+
+def _prepend_profile_cols(
+    frame: pd.DataFrame, res: BenchmarkResult, *, include_ndim: bool, epoch_col: str = "epoch"
+) -> pd.DataFrame:
+    if include_ndim:
+        if res.config.get("ndim") is not None:
+            frame["ndim"] = cfg_int(res.config, "ndim")
+        elif "ndim" not in frame.columns:
+            frame["ndim"] = float("nan")
+    frame.insert(0, "pop_size", cfg_int(res.config, "pop_size"))
+    frame.insert(0, epoch_col, cfg_int(res.config, "epoch"))
+    return frame
 
 
 def stats_frame(result: BenchmarkResult) -> pd.DataFrame:
@@ -52,8 +72,7 @@ def stats_frame(result: BenchmarkResult) -> pd.DataFrame:
     return pd.DataFrame(rows).set_index(["problem", "algorithm"]) if rows else pd.DataFrame()
 
 
-def trials_frame(result: BenchmarkResult) -> pd.DataFrame:
-    """One row per independent trial: ``problem, algorithm, trial, seed, fitness, time_s, nfe``."""
+def _single_trials_frame(result: BenchmarkResult) -> pd.DataFrame:
     seed_base = result.config.get("seed_base", 42)
     base = int(seed_base) if isinstance(seed_base, int | float) else 42
     rows = [
@@ -73,13 +92,52 @@ def trials_frame(result: BenchmarkResult) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def ranks_series(result: BenchmarkResult) -> pd.Series[float]:
+def trials_frame(result: BenchmarkResult | Sequence[BenchmarkResult] | str | Path) -> pd.DataFrame:
+    """One row per independent trial: ``problem, algorithm, trial, seed, fitness, time_s, nfe``."""
+    results = as_result_list(result)
+    if not results:
+        return pd.DataFrame()
+    if len(results) == 1:
+        return _single_trials_frame(results[0])
+    include_ndim = _has_multi_dims(results)
+    parts = [
+        _prepend_profile_cols(frame, res, include_ndim=include_ndim)
+        for res in results
+        if not (frame := _single_trials_frame(res)).empty
+    ]
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+
+
+def ranks_series(result: BenchmarkResult | Sequence[BenchmarkResult] | str | Path) -> pd.Series[float]:
     """Friedman average ranks, best (lowest) first, named ``friedman_rank``."""
-    return pd.Series(result.friedman_ranks, name="friedman_rank", dtype=float).sort_values()
+    results = as_result_list(result)
+    if not results:
+        return cast("pd.Series[float]", pd.Series(name="friedman_rank", dtype=float))
+    if len(results) == 1:
+        return pd.Series(results[0].friedman_ranks, name="friedman_rank", dtype=float).sort_values()
+    include_ndim = _has_multi_dims(results)
+    keys: list[tuple[object, ...]] = []
+    vals: list[float] = []
+    for res in results:
+        ep = cfg_int(res.config, "epoch")
+        pop = cfg_int(res.config, "pop_size")
+        raw_dim = res.config.get("ndim")
+        dim: int | float = cfg_int(res.config, "ndim") if raw_dim is not None else float("nan")
+        for algo, rank in sorted(res.friedman_ranks.items(), key=lambda kv: kv[1]):
+            keys.append((dim, ep, pop, algo) if include_ndim else (ep, pop, algo))
+            vals.append(float(rank))
+    if not keys:
+        return cast("pd.Series[float]", pd.Series(name="friedman_rank", dtype=float))
+    names = ["ndim", "epoch", "pop_size", "algorithm"] if include_ndim else ["epoch", "pop_size", "algorithm"]
+    return pd.Series(
+        vals,
+        index=pd.MultiIndex.from_tuples(keys, names=names),
+        name="friedman_rank",
+        dtype=float,
+    )
 
 
-def convergence_frame(result: BenchmarkResult) -> pd.DataFrame:
-    """Mean best-fitness trajectory: ``problem, algorithm, epoch, nfe, mean_best_fitness, diversity``."""
+def _single_convergence_frame(result: BenchmarkResult) -> pd.DataFrame:
     frames = []
     for prob, by_algo in result.stats.items():
         for algo, st in by_algo.items():
@@ -99,14 +157,29 @@ def convergence_frame(result: BenchmarkResult) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
-def ecdf_frame(
+def convergence_frame(result: BenchmarkResult | Sequence[BenchmarkResult] | str | Path) -> pd.DataFrame:
+    """Mean best-fitness trajectory: ``problem, algorithm, epoch, nfe, mean_best_fitness, diversity``."""
+    results = as_result_list(result)
+    if not results:
+        return pd.DataFrame()
+    if len(results) == 1:
+        return _single_convergence_frame(results[0])
+    include_ndim = _has_multi_dims(results)
+    parts = [
+        _prepend_profile_cols(frame, res, include_ndim=include_ndim, epoch_col="budget_epoch")
+        for res in results
+        if not (frame := _single_convergence_frame(res)).empty
+    ]
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+
+
+def _single_ecdf_frame(
     result: BenchmarkResult,
     *,
     targets: Sequence[float] | np.ndarray | None = None,
     nfe_grid: Sequence[float] | np.ndarray | None = None,
     by_problem: bool = False,
 ) -> pd.DataFrame:
-    """ECDF over NFE per ``(problem, algorithm)`` or averaged across valid problems."""
     cols = ["problem", "algorithm", "nfe", "ecdf"] if by_problem else ["algorithm", "nfe", "ecdf"]
     raw_pop = result.config.get("pop_size")
     init_nfe = (
@@ -153,9 +226,7 @@ def ecdf_frame(
         if curve is None:
             continue
         grid, ecdf_vals = curve
-        parts.append(
-            pd.DataFrame({"problem": prob, "algorithm": algo, "nfe": grid, "ecdf": ecdf_vals})
-        )
+        parts.append(pd.DataFrame({"problem": prob, "algorithm": algo, "nfe": grid, "ecdf": ecdf_vals}))
 
     if not parts:
         return pd.DataFrame(columns=cols)
@@ -163,31 +234,48 @@ def ecdf_frame(
     if by_problem:
         return frame
     return (
-        frame[["algorithm", "nfe", "ecdf"]]
-        .groupby(["algorithm", "nfe"], sort=False, as_index=False)
-        .mean()
+        frame[["algorithm", "nfe", "ecdf"]].groupby(["algorithm", "nfe"], sort=False, as_index=False).mean()
     )
 
 
-def to_dataframe(result: BenchmarkResult | Sequence[BenchmarkResult]) -> pd.DataFrame:
+def ecdf_frame(
+    result: BenchmarkResult | Sequence[BenchmarkResult] | str | Path,
+    *,
+    targets: Sequence[float] | np.ndarray | None = None,
+    nfe_grid: Sequence[float] | np.ndarray | None = None,
+    by_problem: bool = False,
+) -> pd.DataFrame:
+    """ECDF over NFE per ``(problem, algorithm)`` or averaged across valid problems."""
+    cols = ["problem", "algorithm", "nfe", "ecdf"] if by_problem else ["algorithm", "nfe", "ecdf"]
+    results = as_result_list(result)
+    if not results:
+        return pd.DataFrame(columns=cols)
+    if len(results) == 1:
+        return _single_ecdf_frame(results[0], targets=targets, nfe_grid=nfe_grid, by_problem=by_problem)
+    include_ndim = _has_multi_dims(results)
+    parts = [
+        _prepend_profile_cols(frame, res, include_ndim=include_ndim)
+        for res in results
+        if not (
+            frame := _single_ecdf_frame(res, targets=targets, nfe_grid=nfe_grid, by_problem=by_problem)
+        ).empty
+    ]
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=cols)
+
+
+def to_dataframe(result: BenchmarkResult | Sequence[BenchmarkResult] | str | Path) -> pd.DataFrame:
     """`stats_frame` of a result, or of several profile results with ``[ndim, ]epoch, pop_size`` levels."""
-    if isinstance(result, BenchmarkResult):
-        return stats_frame(result)
-    ndims = {res.config.get("ndim") for res in result if res.config.get("ndim") is not None}
-    include_ndim = len(ndims) > 1
-    parts = []
-    for res in result:
-        frame = stats_frame(res).reset_index()
-        if frame.empty:
-            continue
-        frame.insert(0, "pop_size", cfg_int(res.config, "pop_size"))
-        frame.insert(0, "epoch", cfg_int(res.config, "epoch"))
-        if include_ndim:
-            if res.config.get("ndim") is not None:
-                frame["ndim"] = cfg_int(res.config, "ndim")
-            elif "ndim" not in frame.columns:
-                frame["ndim"] = float("nan")
-        parts.append(frame)
+    results = as_result_list(result)
+    if not results:
+        return pd.DataFrame()
+    if len(results) == 1:
+        return stats_frame(results[0])
+    include_ndim = _has_multi_dims(results)
+    parts = [
+        _prepend_profile_cols(frame, res, include_ndim=include_ndim)
+        for res in results
+        if not (frame := stats_frame(res).reset_index()).empty
+    ]
     if not parts:
         return pd.DataFrame()
     index_cols = (

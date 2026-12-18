@@ -30,6 +30,8 @@ CEC_EDITIONS: tuple[str, ...] = (
     "cec2022",
 )
 CEC_SUPPORTED_DIMS: frozenset[int] = frozenset({10, 20, 30, 50, 100})  # dimensions CEC2014 defines
+CEC_EPOCHS: tuple[int, ...] = (10, 50, 100, 250, 500, 1000, 2000, 5000)
+CEC_POPULATION: tuple[int, ...] = (5000, 1000, 500, 200, 100, 50, 25, 10)
 
 CEC_2014_PROBLEMS: dict[str, Any] = {f"F{i}": getattr(c14, f"F{i}2014") for i in range(1, 31)}
 for _i in range(1, 31):
