@@ -1,12 +1,6 @@
 import inspect
-import sys
 from collections.abc import Callable
 from typing import Any
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
 
 import enoppy.paper_based.rwco_2020 as rwco
 import numpy as np
@@ -34,8 +28,7 @@ class _PlanetaryGearTrainFixed(rwco.PlanetaryGearTrainDesignOptimizationProblem)
     keep the upstream algebra untouched.
     """
 
-    @override
-    def get_objs(self, x: np.ndarray) -> np.ndarray:
+    def get_objs(self, x: np.ndarray) -> np.ndarray:  # ty: ignore[missing-override-decorator]
         N1, N2, N3, N4, _, N6, _ = x[:7]
         i1 = N6 / N4
         i01 = 3.11
@@ -46,13 +39,11 @@ class _PlanetaryGearTrainFixed(rwco.PlanetaryGearTrainDesignOptimizationProblem)
         f1 = max([i1 - i01, i2 - i02, iR - i0R])
         return np.array([f1])
 
-    @override
-    def get_eq_cons(self, x: np.ndarray) -> np.ndarray:
+    def get_eq_cons(self, x: np.ndarray) -> np.ndarray:  # ty: ignore[missing-override-decorator]
         _, _, _, N4, _, N6, p = x[:7]
         return np.array([np.remainder(N6 - N4, p)])
 
-    @override
-    def get_ineq_cons(self, x: np.ndarray) -> np.ndarray:
+    def get_ineq_cons(self, x: np.ndarray) -> np.ndarray:  # ty: ignore[missing-override-decorator]
         N1, N2, N3, N4, N5, N6, p = x[:7]
         m1 = self.mind[x[7]]
         m2 = self.mind[x[8]]
