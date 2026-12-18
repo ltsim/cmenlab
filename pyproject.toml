@@ -22,7 +22,7 @@ keywords = [
     "statistical tests",
 ]
 classifiers = [
-    "Development Status :: 1 - Planning",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
@@ -53,6 +53,13 @@ dependencies = [
     "pandas>=3.1.2",
     "typing-extensions>=4.12; python_version < '3.12'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/ltsim/cmenlab"
+Documentation = "https://ltsim.github.io/cmenlab/"
+Repository = "https://github.com/ltsim/cmenlab"
+Issues = "https://github.com/ltsim/cmenlab/issues"
+Changelog = "https://github.com/ltsim/cmenlab/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 numba = ["numba>=0.68"]

@@ -1,6 +1,8 @@
 """Runner behaviour: stopping rules, process-level parallelism and empty input."""
 
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -261,27 +263,53 @@ def test_stop_reason_ties_resolve_by_priority() -> None:
     assert (trial["stop_reason"], trial["nfe"]) == ("early_stop", 50)
 
 
-def test_each_trial_is_its_own_process_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires POSIX fork")
+def test_each_trial_is_its_own_process_task(tmp_path: Path) -> None:
     """One (problem, algorithm) pair still spreads its trials over several workers, with equal results."""
     log = tmp_path / "pids"
-    gwo = ALGORITHM_REGISTRY["GWO"]
+    script = f"""
+import os, time
+import numpy as np
+import cmenlab.benchmarking.runner as runner_mod
+from cmenlab.benchmarking.runner import ALGORITHM_REGISTRY, BenchmarkRunner
+from cmenlab.problems.base import Problem
 
-    def _logging_model(**kwargs: object) -> object:
-        with log.open("a") as handle:
-            handle.write(f"{os.getpid()}\n")
-        time.sleep(0.2)  # keep a worker busy so the others pick up the remaining trials
-        return gwo(**kwargs)
+log = {str(log)!r}
+gwo = ALGORITHM_REGISTRY["GWO"]
 
-    logging_gwo = _logging_model
-    monkeypatch.setitem(runner_mod.ALGORITHM_REGISTRY, "LoggingGWO", logging_gwo)
+def _logging_model(**kwargs):
+    with open(log, "a") as handle:
+        handle.write(f"{{os.getpid()}}\\n")
+    time.sleep(0.2)
+    return gwo(**kwargs)
 
-    def _run(n_jobs: int) -> list[float]:
-        runner = BenchmarkRunner(algorithms=["LoggingGWO"], epoch=5, pop_size=10, n_trials=4, n_jobs=n_jobs)
-        return runner.run([_sphere()], verbose=False).stats["Sphere5"]["LoggingGWO"].trials_fitness
-
-    parallel = _run(4)
-    assert len(set(log.read_text().split()) - {str(os.getpid())}) > 1  # the parent warms up
-    assert parallel == _run(1)
+runner_mod.ALGORITHM_REGISTRY["LoggingGWO"] = _logging_model
+prob = Problem(
+    name="Sphere5",
+    fn=lambda x: float(np.sum(np.asarray(x) ** 2)),
+    low=[-5.0] * 5,
+    up=[5.0] * 5,
+    category="Test",
+    f_global=0.0,
+)
+parallel = (
+    BenchmarkRunner(algorithms=["LoggingGWO"], epoch=5, pop_size=10, n_trials=4, n_jobs=4)
+    .run([prob], verbose=False)
+    .stats["Sphere5"]["LoggingGWO"]
+    .trials_fitness
+)
+with open(log) as fh:
+    worker_pids = set(fh.read().split()) - {{str(os.getpid())}}
+assert len(worker_pids) > 1, worker_pids
+seq = (
+    BenchmarkRunner(algorithms=["LoggingGWO"], epoch=5, pop_size=10, n_trials=4, n_jobs=1)
+    .run([prob], verbose=False)
+    .stats["Sphere5"]["LoggingGWO"]
+    .trials_fitness
+)
+assert parallel == seq
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)  # noqa: S603
 
 
 def test_default_budget_runs_every_epoch() -> None:
@@ -294,15 +322,29 @@ def test_default_budget_runs_every_epoch() -> None:
     assert len(st.trials_convergence[0]) == 7
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires POSIX fork")
 def test_pool_forks_without_deadlock_warning() -> None:
-    import warnings  # noqa: PLC0415
+    script = """
+import warnings
+import numpy as np
+from cmenlab.benchmarking.runner import BenchmarkRunner
+from cmenlab.problems.base import Problem
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        BenchmarkRunner(algorithms=["GWO"], epoch=3, pop_size=10, n_trials=4, n_jobs=2).run(
-            [_sphere()], verbose=False
-        )
-    assert not [w for w in caught if "fork" in str(w.message)]
+prob = Problem(
+    name="Sphere5",
+    fn=lambda x: float(np.sum(np.asarray(x) ** 2)),
+    low=[-5.0] * 5,
+    up=[5.0] * 5,
+    category="Test",
+    f_global=0.0,
+)
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    BenchmarkRunner(algorithms=["GWO"], epoch=3, pop_size=10, n_trials=4, n_jobs=2).run([prob], verbose=False)
+fork_warnings = [str(w.message) for w in caught if "fork" in str(w.message)]
+assert not fork_warnings, fork_warnings
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)  # noqa: S603
 
 
 def test_a_live_thread_makes_the_run_sequential() -> None:
