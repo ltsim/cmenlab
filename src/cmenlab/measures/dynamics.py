@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from cmenlab.measures.base import Metric, MetricContext, ScalarMetric, TrialRecord
+from cmenlab.measures.base import DictMetric, Metric, MetricContext, ScalarMetric, TrialRecord
 
 
 def average_trajectory(trajectories: Sequence[Sequence[float]]) -> list[float]:
@@ -25,18 +25,6 @@ def _final_of(traj: list[float]) -> float:
     return float(traj[-1]) if traj else 0.0
 
 
-def _diversity(trials: Sequence[TrialRecord]) -> list[float]:
-    return average_trajectory([t.diversity for t in trials])
-
-
-def _exploration(trials: Sequence[TrialRecord]) -> list[float]:
-    return average_trajectory([t.exploration for t in trials])
-
-
-def _exploitation(trials: Sequence[TrialRecord]) -> list[float]:
-    return average_trajectory([t.exploitation for t in trials])
-
-
 def _stagnation(trials: Sequence[TrialRecord], _ctx: MetricContext) -> float:
     vals = [t.stagnation for t in trials if t.stagnation is not None]
     return float(round(float(np.mean(vals)))) if vals else 0.0
@@ -47,10 +35,18 @@ def _pop_std_final(trials: Sequence[TrialRecord], _ctx: MetricContext) -> float:
     return float(np.mean(finals)) if finals else 0.0
 
 
-MEAN_DIVERSITY = ScalarMetric("mean_diversity", lambda t, _c: _mean_of(_diversity(t)))
-FINAL_DIVERSITY = ScalarMetric("final_diversity", lambda t, _c: _final_of(_diversity(t)))
-MEAN_EXPLORATION_PCT = ScalarMetric("mean_exploration_pct", lambda t, _c: _mean_of(_exploration(t)))
-MEAN_EXPLOITATION_PCT = ScalarMetric("mean_exploitation_pct", lambda t, _c: _mean_of(_exploitation(t)))
+MEAN_DIVERSITY = ScalarMetric(
+    "mean_diversity", lambda t, _c: _mean_of(average_trajectory([r.diversity for r in t]))
+)
+FINAL_DIVERSITY = ScalarMetric(
+    "final_diversity", lambda t, _c: _final_of(average_trajectory([r.diversity for r in t]))
+)
+MEAN_EXPLORATION_PCT = ScalarMetric(
+    "mean_exploration_pct", lambda t, _c: _mean_of(average_trajectory([r.exploration for r in t]))
+)
+MEAN_EXPLOITATION_PCT = ScalarMetric(
+    "mean_exploitation_pct", lambda t, _c: _mean_of(average_trajectory([r.exploitation for r in t]))
+)
 STAGNATION_EPOCHS = ScalarMetric("stagnation_epochs", _stagnation)
 POP_STD_FINAL = ScalarMetric("pop_std_final", _pop_std_final)
 
@@ -69,31 +65,14 @@ def _stop_counts(trials: Sequence[TrialRecord], _ctx: MetricContext) -> dict[str
     return counts
 
 
-class _StopReasonCounts:
-    """Default metric: one count per stop reason seen in the trials; no keys when none were recorded."""
-
-    name = "stop_reasons"
-
-    def compute(self, trials: Sequence[TrialRecord], ctx: MetricContext) -> dict[str, float]:
-        return _stop_counts(trials, ctx)
-
-
-STOP_REASON_COUNTS: Metric = _StopReasonCounts()
+def _epoch_series(trials: Sequence[TrialRecord], _ctx: MetricContext) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for key in sorted({k for t in trials for k in t.epoch_series}):
+        series = [s for t in trials if (s := t.epoch_series.get(key)) is not None and len(s) > 0]
+        out[f"{key}_mean"] = float(np.mean([np.mean(s) for s in series]))
+        out[f"{key}_final"] = float(np.mean([s[-1] for s in series]))
+    return out
 
 
-class _EpochSeries:
-    """Default metric: mean and final value of every custom per-epoch series (averaged over trials)."""
-
-    name = "epoch_series"
-
-    def compute(self, trials: Sequence[TrialRecord], ctx: MetricContext) -> dict[str, float]:
-        del ctx
-        out: dict[str, float] = {}
-        for key in sorted({k for t in trials for k in t.epoch_series}):
-            series = [s for t in trials if (s := t.epoch_series.get(key)) is not None and len(s) > 0]
-            out[f"{key}_mean"] = float(np.mean([np.mean(s) for s in series]))
-            out[f"{key}_final"] = float(np.mean([s[-1] for s in series]))
-        return out
-
-
-EPOCH_SERIES: Metric = _EpochSeries()
+STOP_REASON_COUNTS: Metric = DictMetric("stop_reasons", _stop_counts)
+EPOCH_SERIES: Metric = DictMetric("epoch_series", _epoch_series)

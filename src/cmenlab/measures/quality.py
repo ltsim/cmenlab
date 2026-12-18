@@ -4,6 +4,7 @@ import math
 from collections.abc import Sequence
 
 import numpy as np
+from scipy.stats import iqr
 
 from cmenlab.measures.base import MetricContext, ScalarMetric, TrialRecord, fitness_array, target_errors
 
@@ -15,7 +16,7 @@ def _std(trials: Sequence[TrialRecord], _ctx: MetricContext) -> float:
 
 def _iqr(trials: Sequence[TrialRecord], _ctx: MetricContext) -> float:
     fits = fitness_array(trials)
-    return float(np.subtract(*np.percentile(fits, [75, 25]))) if len(fits) > 0 else 0.0
+    return float(iqr(fits)) if len(fits) > 0 else 0.0
 
 
 def _err_std(trials: Sequence[TrialRecord], ctx: MetricContext) -> float | None:

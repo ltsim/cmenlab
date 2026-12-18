@@ -1,7 +1,7 @@
 """Statistical inference across trials and problems: Wilcoxon, Holm-Bonferroni, Friedman."""
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -166,6 +166,18 @@ def compute_friedman_ranks(
     return {algo: float(np.mean(r_list)) for algo, r_list in ranks_by_algo.items()}
 
 
+def _holm_adjust(p_values: Sequence[float]) -> list[float]:
+    """Step-down Holm-Bonferroni adjusted p-values, aligned with the input order."""
+    m = len(p_values)
+    order = sorted(range(m), key=p_values.__getitem__)
+    adjusted = [0.0] * m
+    prev = 0.0
+    for rank, idx in enumerate(order):
+        prev = max(prev, min(1.0, (m - rank) * p_values[idx]))
+        adjusted[idx] = float(prev)
+    return adjusted
+
+
 def apply_holm_bonferroni(
     wilcoxon_results: dict[str, dict[str, WilcoxonComparison]],
     alpha: float = 0.05,
@@ -184,17 +196,9 @@ def apply_holm_bonferroni(
                 groups.setdefault(group_key, []).append(comp)
 
     for comps in groups.values():
-        comps.sort(key=lambda c: c.p_value)
-        m = len(comps)
-        prev_adj = 0.0
-        for idx, comp in enumerate(comps):
-            adj_p = max(prev_adj, min(1.0, (m - idx) * comp.p_value))
-            prev_adj = adj_p
-            comp.p_value_holm = float(adj_p)
-            if adj_p < alpha:
-                comp.sign_holm = comp.sign if comp.sign in ("+", "-") else "="
-            else:
-                comp.sign_holm = "="
+        for comp, adj_p in zip(comps, _holm_adjust([c.p_value for c in comps]), strict=True):
+            comp.p_value_holm = adj_p
+            comp.sign_holm = comp.sign if adj_p < alpha and comp.sign in ("+", "-") else "="
 
 
 def compute_friedman_test(
@@ -347,21 +351,16 @@ def compute_friedman_posthoc(
         entries.append((algo, r_algo, float(z), float(2.0 * norm.sf(abs(z)))))
 
     entries.sort(key=lambda e: e[3])
-    m = len(entries)
-    prev_adj = 0.0
-    rows: list[dict[str, object]] = []
-    for idx, (algo, r_algo, z, p_val) in enumerate(entries):
-        adj_p = max(prev_adj, min(1.0, (m - idx) * p_val))
-        prev_adj = adj_p
-        rows.append(
-            {
-                "algorithm": algo,
-                "rank_algo": r_algo,
-                "rank_ref": r_ref,
-                "z": z,
-                "p_value": p_val,
-                "p_value_holm": float(adj_p),
-                "significant": bool(adj_p < alpha),
-            }
-        )
-    return rows
+    adj_ps = _holm_adjust([e[3] for e in entries])
+    return [
+        {
+            "algorithm": algo,
+            "rank_algo": r_algo,
+            "rank_ref": r_ref,
+            "z": z,
+            "p_value": p_val,
+            "p_value_holm": adj_p,
+            "significant": bool(adj_p < alpha),
+        }
+        for (algo, r_algo, z, p_val), adj_p in zip(entries, adj_ps, strict=True)
+    ]

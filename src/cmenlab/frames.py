@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import fields
-from typing import TYPE_CHECKING, SupportsInt, cast
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
 from cmenlab.benchmarking.runner import BenchmarkResult
 from cmenlab.measures.base import MetricContext, ProblemAlgorithmStats, TrialRecord
 from cmenlab.measures.cost import _resolve_nfe_grid, ecdf_curve
-from cmenlab.reporting._meta import extra_value_keys, stop_reasons_text
+from cmenlab.reporting._meta import cfg_int, extra_value_keys, stop_reasons_text
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -180,12 +180,11 @@ def to_dataframe(result: BenchmarkResult | Sequence[BenchmarkResult]) -> pd.Data
         frame = stats_frame(res).reset_index()
         if frame.empty:
             continue
-        frame.insert(0, "pop_size", int(cast("str | SupportsInt", res.config.get("pop_size"))))
-        frame.insert(0, "epoch", int(cast("str | SupportsInt", res.config.get("epoch"))))
+        frame.insert(0, "pop_size", cfg_int(res.config, "pop_size"))
+        frame.insert(0, "epoch", cfg_int(res.config, "epoch"))
         if include_ndim:
-            raw_ndim = res.config.get("ndim")
-            if raw_ndim is not None:
-                frame["ndim"] = int(cast("str | SupportsInt", raw_ndim))
+            if res.config.get("ndim") is not None:
+                frame["ndim"] = cfg_int(res.config, "ndim")
             elif "ndim" not in frame.columns:
                 frame["ndim"] = float("nan")
         parts.append(frame)
