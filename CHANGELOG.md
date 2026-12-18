@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2026a1] - 2026-12-18
+
+### Changed
+- Updated package description and `README.md` documentation.
+
 ## [2026a0] - 2026-12-17
 
 ### Added

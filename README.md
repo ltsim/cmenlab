@@ -25,7 +25,7 @@ For analysis and reporting, it uses `pandas` to structure metrics and results, `
 
 ## Installation
 
-Requires Python 3.11 to 3.14. Version `2026a0` is an alpha pre-release on PyPI, so pass `--pre`:
+Requires Python 3.11 to 3.14. Version `2026a1` is an alpha pre-release on PyPI, so pass `--pre`:
 
 ```bash
 pip install --pre cmenlab

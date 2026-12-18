@@ -1,6 +1,6 @@
 [project]
 name = "cmenlab"
-version = "2026a0"
+version = "2026a1"
 description = "cmenlab: Performance Ranking & Numerical Optimization Lab"
 readme = "README.md"
 license = "GPL-3.0-or-later"
