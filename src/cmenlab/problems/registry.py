@@ -27,7 +27,7 @@ from cmenlab.problems.opfunu_suite import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from cmenlab.problems.base import Problem
 
@@ -149,22 +149,24 @@ def load_problem_suite(  # noqa: C901, PLR0911, PLR0912  # suite-name dispatch t
         )
     ndims: list[int] = [ndim] if isinstance(ndim, int) else list(ndim)
 
+    def _each_dim(loader: Callable[[int], Sequence[Problem]], dims: Sequence[int] = ndims) -> list[Problem]:
+        return [p for d in dims for p in loader(d)]
+
     if selected_names is not None and len(selected_names) > 0:
         op_names, cec_names, en_names = _split_selected(
             suite_type, _SUITE_CATEGORY[suite_norm], selected_names
         )
-        problems: list[Problem] = []
-        for d in ndims:
-            problems.extend(get_opfunu_problem(name, ndim=d) for name in op_names)
-            problems.extend(get_cec_problem(name, ndim=d) for name in cec_names)
+        problems = _each_dim(
+            lambda d: [
+                *(get_opfunu_problem(name, ndim=d) for name in op_names),
+                *(get_cec_problem(name, ndim=d) for name in cec_names),
+            ]
+        )
         problems.extend(get_enoppy_problem(name) for name in en_names)
         return problems
 
     if suite_norm == "opfunu":
-        problems = []
-        for d in ndims:
-            problems.extend(get_opfunu_suite(selected_names=None, ndim=d))
-        return problems
+        return _each_dim(lambda d: get_opfunu_suite(selected_names=None, ndim=d))
 
     if suite_norm in ("opfunu-all", "all-opfunu"):
         problems = []
@@ -177,10 +179,7 @@ def load_problem_suite(  # noqa: C901, PLR0911, PLR0912  # suite-name dispatch t
         return problems
 
     if suite_norm in ("shifted", "shifted-opfunu"):
-        problems = []
-        for d in ndims:
-            problems.extend(get_shifted_opfunu_suite(ndim=d))
-        return problems
+        return _each_dim(lambda d: get_shifted_opfunu_suite(ndim=d))
 
     if suite_norm == "enoppy":
         return get_enoppy_suite(selected_names=None)
@@ -192,29 +191,21 @@ def load_problem_suite(  # noqa: C901, PLR0911, PLR0912  # suite-name dispatch t
         cec_dims = [d for d in ndims if d in CEC_SUPPORTED_DIMS]
         if not cec_dims:
             raise ValueError(f"CEC2014 only supports ndim in {sorted(CEC_SUPPORTED_DIMS)}; got {ndims}.")
-        problems = []
-        for d in cec_dims:
-            problems.extend(get_cec_suite(ndim=d))
-        return problems
+        return _each_dim(lambda d: get_cec_suite(ndim=d), cec_dims)
 
     if suite_norm == "quick":
-        op_quick = []
-        for d in ndims:
-            op_quick.extend(get_opfunu_suite(["Ackley01", "ShiftedAckley"], ndim=d))
-        en_quick = get_enoppy_suite(["WeldedBeam", "ThreeBarTruss"])
-        return op_quick + en_quick
+        op_quick = _each_dim(lambda d: get_opfunu_suite(["Ackley01", "ShiftedAckley"], ndim=d))
+        return op_quick + get_enoppy_suite(["WeldedBeam", "ThreeBarTruss"])
 
     if suite_norm in ("standard", "all"):
-        op_names = ["Ackley01", "ShiftedAckley", "Alpine01", "ChungReynolds", "Griewank", "Zacharov"]
+        op_names = (
+            list(OPFUNU_STANDARD_FUNCS)
+            if suite_norm == "all"
+            else ["Ackley01", "ShiftedAckley", "Alpine01", "ChungReynolds", "Griewank", "Zacharov"]
+        )
+        problems = _each_dim(lambda d: get_opfunu_suite(op_names, ndim=d)) + get_enoppy_suite()
         if suite_norm == "all":
-            op_names = list(OPFUNU_STANDARD_FUNCS.keys())
-        problems = []
-        for d in ndims:
-            problems.extend(get_opfunu_suite(op_names, ndim=d))
-        problems.extend(get_enoppy_suite())
-        if suite_norm == "all":
-            for d in ndims:
-                problems.extend(get_shifted_opfunu_suite(ndim=d))
+            problems.extend(_each_dim(lambda d: get_shifted_opfunu_suite(ndim=d)))
         return problems
 
     msg = f"Unhandled suite_type: '{suite_type}'."  # unreachable: validated above

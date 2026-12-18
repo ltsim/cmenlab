@@ -9,8 +9,12 @@ from cmenlab.reporting._meta import DETAIL_COLUMNS, extra_value_keys, has_stop_r
 from cmenlab.reporting.sheets.styles import (
     CENTER,
     LEFT,
+    PREFIX_ALIGNS,
+    PREFIX_FMTS,
+    PREFIX_HEADERS,
     RIGHT,
     add_table,
+    profile_prefix,
     sanitize,
     style_body,
     style_header,
@@ -112,28 +116,38 @@ def _stats_row(
     ]
 
 
-# ref_algo is unused here; it is kept because every sheet writer shares the (wb, result, ref_algo) signature.
-def write(wb: Workbook, result: BenchmarkResult, _ref_algo: str) -> set[int]:
-    extras = extra_value_keys(result)  # custom metrics: appended after the built-in columns, sorted by name
-    stops = has_stop_reasons(result)
+# ref_algo is unused here; it is kept because every sheet writer shares the (wb, pairs, ref_algo) signature.
+def write(wb: Workbook, pairs: list[tuple[str, BenchmarkResult]], _ref_algo: str) -> set[int]:
+    multi = len(pairs) > 1
+    p_headers = PREFIX_HEADERS if multi else []
+    p_aligns = PREFIX_ALIGNS if multi else []
+    p_fmts: list[str | None] = PREFIX_FMTS if multi else []
+    extras = sorted({key for _, res in pairs for key in extra_value_keys(res)})
+    stops = any(has_stop_reasons(res) for _, res in pairs)
     at = HEADERS.index("Friedman_Rank")
-    headers = [*HEADERS[:at], *([STOP_HEADER] if stops else []), *HEADERS[at:], *extras]
+    headers = [*p_headers, *HEADERS[:at], *([STOP_HEADER] if stops else []), *HEADERS[at:], *extras]
     ws = cast("Worksheet", wb.create_sheet(title="Detailed Metrics"))
     ws.freeze_panes = "E2"
     ws.append(headers)
     style_header(ws, 1, len(headers))
 
     # Built-in alignments/formats are positional; the optional column sits at `at`, before Friedman_Rank
-    base_aligns = [*ALIGNS[:at], *([LEFT] if stops else []), *ALIGNS[at:]]
-    base_fmts: list[str | None] = [*FMTS[:at], *([None] if stops else []), *FMTS[at:]]
-    aligns = [*base_aligns, *([RIGHT] * len(extras))]
-    fmts: list[str | None] = [*base_fmts, *([None] * len(extras))]
-    for prob_name, algo_dict in result.stats.items():
-        for algo_name, st in algo_dict.items():
-            comp = result.wilcoxon_results.get(prob_name, {}).get(algo_name)
-            f_rank = result.friedman_ranks.get(algo_name, float("nan"))
-            ws.append(_stats_row(st, f_rank, comp, extras, stops=stops))
-            style_body(ws, ws.max_row, aligns, fmts)
+    aligns = [*p_aligns, *ALIGNS[:at], *([LEFT] if stops else []), *ALIGNS[at:], *([RIGHT] * len(extras))]
+    fmts: list[str | None] = [
+        *p_fmts,
+        *FMTS[:at],
+        *([None] if stops else []),
+        *FMTS[at:],
+        *([None] * len(extras)),
+    ]
+    for label, res in pairs:
+        prefix = profile_prefix(label, res) if multi else []
+        for prob_name, algo_dict in res.stats.items():
+            for algo_name, st in algo_dict.items():
+                comp = res.wilcoxon_results.get(prob_name, {}).get(algo_name)
+                f_rank = res.friedman_ranks.get(algo_name, float("nan"))
+                ws.append([*prefix, *_stats_row(st, f_rank, comp, extras, stops=stops)])
+                style_body(ws, ws.max_row, aligns, fmts)
 
     add_table(ws, "tblDetails", 1, ws.max_row, len(headers))
     return set()

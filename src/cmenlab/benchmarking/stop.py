@@ -11,23 +11,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-_INT_FIELDS = ("max_epoch", "max_fe", "max_early_stop")
-# Inclusive bounds of each criterion.
-_INT_RANGES: dict[str, tuple[int, int]] = {
-    "max_epoch": (1, 10_000_000),
-    "max_fe": (10, 1_000_000_000),
-    "max_early_stop": (1, 100_000),
-}
 _TIME_RANGE: tuple[float, float] = (0.1, 1_000_000.0)
 
 
-def _check_int_range(name: str, value: object) -> int | None:
+def _check_int_range(name: str, value: object, low: int, high: int) -> None:
     if value is None:
-        return None
-    low, high = _INT_RANGES[name]
+        return
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
         raise ValueError(f"{name} must be an int in [{low}, {high}] or None, got {value!r}")
-    return value
 
 
 @dataclass(frozen=True)
@@ -40,24 +31,29 @@ class Stop:
     max_early_stop: int | None = None
 
     def __post_init__(self) -> None:
-        for name in _INT_FIELDS:
-            _check_int_range(name, getattr(self, name))
+        _check_int_range("max_epoch", self.max_epoch, 1, 10_000_000)
+        _check_int_range("max_fe", self.max_fe, 10, 1_000_000_000)
+        _check_int_range("max_early_stop", self.max_early_stop, 1, 100_000)
         if self.max_time is not None:
             if isinstance(self.max_time, bool) or not isinstance(self.max_time, (int, float)):
                 raise TypeError(f"max_time must be a number of seconds, got {self.max_time!r}")
             low, high = _TIME_RANGE
             if not low <= self.max_time <= high:
                 raise ValueError(f"max_time must be in [{low}, {high}] seconds, got {self.max_time!r}")
-        if self.to_termination() == {}:
+        if not self.to_termination():
             raise ValueError("Stop needs at least one of max_epoch, max_fe, max_time, max_early_stop")
 
     def to_termination(self) -> dict[str, int | float]:
         """Return the termination dict, containing only the criteria that are set."""
         out: dict[str, int | float] = {}
-        for name in (*_INT_FIELDS, "max_time"):
-            value = getattr(self, name)
-            if value is not None:
-                out[name] = float(value) if name == "max_time" else value
+        if self.max_epoch is not None:
+            out["max_epoch"] = self.max_epoch
+        if self.max_fe is not None:
+            out["max_fe"] = self.max_fe
+        if self.max_early_stop is not None:
+            out["max_early_stop"] = self.max_early_stop
+        if self.max_time is not None:
+            out["max_time"] = float(self.max_time)
         return out
 
     @classmethod

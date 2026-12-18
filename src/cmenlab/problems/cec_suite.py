@@ -145,23 +145,22 @@ def get_cec_edition_suite(
     return problems
 
 
+def _check_cec14_name(prob_name: str) -> None:
+    if prob_name.upper().replace("-", "_") not in CEC_2014_PROBLEMS and not hasattr(c14, prob_name):
+        raise KeyError(
+            f"CEC problem '{prob_name}' not found. Available: {list(CEC_2014_PROBLEMS.keys())[:15]}..."
+        )
+
+
 def get_cec_problem(prob_name: str, ndim: int = 10) -> Problem:
     """Instantiate a Problem for a given CEC 2014 function."""
-    clean_name = prob_name.upper().replace("-", "_")
-    if clean_name not in CEC_2014_PROBLEMS:
-        cls = getattr(c14, prob_name, None)
-        if cls is None:
-            raise KeyError(
-                f"CEC problem '{prob_name}' not found. Available: {list(CEC_2014_PROBLEMS.keys())[:15]}..."
-            )
-    else:
-        cls = CEC_2014_PROBLEMS[clean_name]
-
-    inst = _instantiate_cec(cls, "cec2014", ndim)
-    return opfunu_problem(inst, name=f"CEC14_{inst.name}_{ndim}D", category="CEC2014")
+    _check_cec14_name(prob_name)
+    return get_cec_edition_suite("cec2014", ndim=ndim, selected_names=[prob_name])[0]
 
 
 def get_cec_suite(selected_names: list[str] | None = None, ndim: int = 10) -> list[Problem]:
     """Retrieve list of IEEE CEC 2014 benchmark problems."""
     names = selected_names or ["F1", "F3", "F4", "F5", "F7", "F8", "F10", "F11"]
-    return [get_cec_problem(name, ndim=ndim) for name in names]
+    for name in names:
+        _check_cec14_name(name)
+    return get_cec_edition_suite("cec2014", ndim=ndim, selected_names=names)

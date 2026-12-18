@@ -9,44 +9,44 @@ from cmenlab.problems.base import Problem
 from cmenlab.problems.opfunu_batch import opfunu_problem
 
 
-class Sphere:
-    """Canonical Sphere unimodal benchmark function f(x) = sum(x_i^2)."""
+class _AnalyticFn:
+    """Base for lightweight analytic benchmark functions with uniform bounds."""
+
+    _bound: float
+    _x_opt: float = 0.0
 
     def __init__(self, ndim: int = 10) -> None:
         self.ndim = ndim
-        self.lb = np.full(ndim, -100.0)
-        self.ub = np.full(ndim, 100.0)
+        self.lb = np.full(ndim, -self._bound)
+        self.ub = np.full(ndim, self._bound)
         self.f_global = 0.0
-        self.x_global = np.zeros(ndim)
+        self.x_global = np.full(ndim, self._x_opt)
+
+
+class Sphere(_AnalyticFn):
+    """Canonical Sphere unimodal benchmark function f(x) = sum(x_i^2)."""
+
+    _bound = 100.0
 
     def evaluate(self, x: np.ndarray) -> float:
         return float(np.sum(np.asarray(x, dtype=float) ** 2))
 
 
-class Rastrigin:
+class Rastrigin(_AnalyticFn):
     """Canonical Rastrigin multimodal benchmark function."""
 
-    def __init__(self, ndim: int = 10) -> None:
-        self.ndim = ndim
-        self.lb = np.full(ndim, -5.12)
-        self.ub = np.full(ndim, 5.12)
-        self.f_global = 0.0
-        self.x_global = np.zeros(ndim)
+    _bound = 5.12
 
     def evaluate(self, x: np.ndarray) -> float:
         x_arr = np.asarray(x, dtype=float)
         return float(10.0 * len(x_arr) + np.sum(x_arr**2 - 10.0 * np.cos(2.0 * np.pi * x_arr)))
 
 
-class Rosenbrock:
+class Rosenbrock(_AnalyticFn):
     """Canonical Rosenbrock banana-valley benchmark function."""
 
-    def __init__(self, ndim: int = 10) -> None:
-        self.ndim = ndim
-        self.lb = np.full(ndim, -30.0)
-        self.ub = np.full(ndim, 30.0)
-        self.f_global = 0.0
-        self.x_global = np.ones(ndim)
+    _bound = 30.0
+    _x_opt = 1.0
 
     def evaluate(self, x: np.ndarray) -> float:
         x_arr = np.asarray(x, dtype=float)
