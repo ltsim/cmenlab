@@ -10,7 +10,7 @@
 
 - [ ] `uv run pytest`
 - [ ] `uv run ruff check .` and `uv run ruff format --check .`
-- [ ] `uv run mypy`
+- [ ] `uv run ty check`
 - [ ] Tests added or updated for new behaviour
 - [ ] `README.md` / `docs/` and `CHANGELOG.md` updated if the public API changed
 - [ ] Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)
