@@ -7,15 +7,21 @@ import time
 from pathlib import Path
 from typing import Any
 
+import menzoo as mz
 import numpy as np
 import pytest
 
 import cmenlab.benchmarking.runner as runner_mod
-from cmenlab.benchmarking.runner import ALGORITHM_REGISTRY, BenchmarkRunner
+from cmenlab.benchmarking.runner import BenchmarkRunner
 from cmenlab.benchmarking.stop import Stop
 from cmenlab.benchmarking.trial import run_trial
 from cmenlab.problems.base import Problem
 from cmenlab.problems.registry import load_problem_suite
+
+GWO = mz.get_optimizer("GreyWolfOptimizer")
+GA = mz.get_optimizer("GA")
+PSO = mz.get_optimizer("PSO")
+ALGOS = {"GWO": GWO, "GA": GA, "PSO": PSO}
 
 
 def _sphere(ndim: int = 5) -> Problem:
@@ -73,7 +79,7 @@ def test_stop_maps_to_termination_keys() -> None:
 
 def test_max_early_stop_ends_before_max_fe_on_flat_function() -> None:
     runner = BenchmarkRunner(
-        algorithms=["GWO"],
+        algorithms={"GWO": GWO},
         epoch=200,
         pop_size=10,
         n_trials=2,
@@ -88,7 +94,7 @@ def test_max_early_stop_ends_before_max_fe_on_flat_function() -> None:
 
 def test_max_early_stop_reason_is_recorded() -> None:
     trial = run_trial(
-        ALGORITHM_REGISTRY["GWO"],
+        GWO,
         _flat(),
         epoch=200,
         pop_size=10,
@@ -101,7 +107,7 @@ def test_max_early_stop_reason_is_recorded() -> None:
 
 def test_max_time_cuts_a_long_run() -> None:
     trial = run_trial(
-        ALGORITHM_REGISTRY["GWO"],
+        GWO,
         _sphere(),
         epoch=100_000,
         pop_size=10,
@@ -115,7 +121,7 @@ def test_max_time_cuts_a_long_run() -> None:
 
 def test_default_exact_nfe_reports_fe_reason() -> None:
     trial = run_trial(
-        ALGORITHM_REGISTRY["GWO"], _sphere(), epoch=5, pop_size=10, seed=5, termination={"max_fe": 50}
+        GWO, _sphere(), epoch=5, pop_size=10, seed=5, termination={"max_fe": 50}
     )
     assert trial["stop_reason"] == "fe"
 
@@ -123,7 +129,7 @@ def test_default_exact_nfe_reports_fe_reason() -> None:
 def test_n_jobs_parallel_matches_sequential() -> None:
     problems = [_sphere(), _flat()]
     kwargs: dict[str, Any] = {
-        "algorithms": ["GWO", "GA"],
+        "algorithms": {"GWO": GWO, "GA": GA},
         "epoch": 5,
         "pop_size": 10,
         "n_trials": 2,
@@ -140,7 +146,7 @@ def test_n_jobs_parallel_matches_sequential() -> None:
 
 
 def test_run_empty_problem_list_returns_empty_result() -> None:
-    res = BenchmarkRunner(algorithms=["GWO"], epoch=3, pop_size=5, n_trials=1).run([], verbose=False)
+    res = BenchmarkRunner(algorithms={"GWO": GWO}, epoch=3, pop_size=5, n_trials=1).run([], verbose=False)
     assert res.stats == {}
     assert res.population_traces == {}
 
@@ -149,7 +155,7 @@ def test_sequential_run_survives_later_problem_creation() -> None:
     """Regression: PSO crashed on earlier problems after problems of other dims were created."""
     problems = load_problem_suite(suite_type="quick", ndim=5, selected_names=["Ackley01"])
     load_problem_suite(suite_type="enoppy-all", ndim=5)  # other ndims created after
-    res = BenchmarkRunner(algorithms=["PSO"], epoch=5, pop_size=10, n_trials=1, n_jobs=1).run(
+    res = BenchmarkRunner(algorithms={"PSO": PSO}, epoch=5, pop_size=10, n_trials=1, n_jobs=1).run(
         problems, verbose=False
     )
     assert res.stats
@@ -164,11 +170,11 @@ def test_sequential_run_survives_later_problem_creation() -> None:
 )
 def test_invalid_budget_rejected_before_any_trial(epoch: int, pop_size: int, match: str) -> None:
     with pytest.raises(ValueError, match=match):
-        BenchmarkRunner(algorithms=["GWO"], epoch=epoch, pop_size=pop_size, n_trials=1)
+        BenchmarkRunner(algorithms={"GWO": GWO}, epoch=epoch, pop_size=pop_size, n_trials=1)
 
 
 def test_small_budget_allowed_when_exact_nfe_disabled() -> None:
-    runner = BenchmarkRunner(algorithms=["GWO"], epoch=1, pop_size=5, n_trials=1, exact_nfe=False)
+    runner = BenchmarkRunner(algorithms={"GWO": GWO}, epoch=1, pop_size=5, n_trials=1, exact_nfe=False)
     assert runner.epoch == 1
 
 
@@ -178,7 +184,7 @@ def test_duplicate_problem_names_rejected_before_any_trial(monkeypatch: pytest.M
 
     monkeypatch.setattr(runner_mod, "_run_algorithm_trials", _no_work)
     with pytest.raises(ValueError, match="unique"):
-        BenchmarkRunner(algorithms=["GWO"], epoch=5, pop_size=10, n_trials=1).run(
+        BenchmarkRunner(algorithms={"GWO": GWO}, epoch=5, pop_size=10, n_trials=1).run(
             [_sphere(), _sphere()], verbose=False
         )
 
@@ -188,14 +194,14 @@ def test_single_task_never_builds_a_pool(monkeypatch: pytest.MonkeyPatch) -> Non
         raise AssertionError("one task must run sequentially")
 
     monkeypatch.setattr(runner_mod, "ProcessPoolExecutor", _no_pool)
-    res = BenchmarkRunner(algorithms=["GWO"], epoch=5, pop_size=10, n_trials=1, n_jobs=4).run(
+    res = BenchmarkRunner(algorithms={"GWO": GWO}, epoch=5, pop_size=10, n_trials=1, n_jobs=4).run(
         [_sphere()], verbose=False
     )
     assert "GWO" in res.stats["Sphere5"]
 
 
 def test_pool_problems_global_is_cleared_after_parallel_run() -> None:
-    BenchmarkRunner(algorithms=["GWO", "GA"], epoch=5, pop_size=10, n_trials=1, n_jobs=2).run(
+    BenchmarkRunner(algorithms={"GWO": GWO, "GA": GA}, epoch=5, pop_size=10, n_trials=1, n_jobs=2).run(
         [_sphere(), _flat()], verbose=False
     )
     assert runner_mod._POOL_PROBLEMS == []  # noqa: SLF001
@@ -230,7 +236,7 @@ def test_worker_failure_surfaces_without_draining_queue() -> None:
         )
         for i in range(3)
     ]
-    runner = BenchmarkRunner(algorithms=["GWO", "GA", "PSO"], epoch=20, pop_size=10, n_trials=1, n_jobs=2)
+    runner = BenchmarkRunner(algorithms=ALGOS, epoch=20, pop_size=10, n_trials=1, n_jobs=2)
     start = time.perf_counter()
     with pytest.raises(RuntimeError, match="boom"):
         runner.run([boom, *slow], verbose=False)
@@ -243,7 +249,7 @@ def test_worker_failure_surfaces_without_draining_queue() -> None:
 def test_stop_reason_is_per_trial_on_a_shared_clone() -> None:
     """Every trial shares one problem clone; a cumulative nfe counter would mislabel later trials as fe."""
     res = BenchmarkRunner(
-        algorithms=["GWO"],
+        algorithms={"GWO": GWO},
         epoch=3,
         pop_size=10,
         n_trials=3,
@@ -258,7 +264,7 @@ def test_stop_reason_is_per_trial_on_a_shared_clone() -> None:
 def test_stop_reason_ties_resolve_by_priority() -> None:
     """On a flat function early stop and the FE budget fire at the same epoch end; early stop wins."""
     trial = run_trial(
-        ALGORITHM_REGISTRY["GWO"], _flat(), 200, 10, seed=1, termination={"max_early_stop": 3, "max_fe": 50}
+        GWO, _flat(), 200, 10, seed=1, termination={"max_early_stop": 3, "max_fe": 50}
     )
     assert (trial["stop_reason"], trial["nfe"]) == ("early_stop", 50)
 
@@ -269,13 +275,13 @@ def test_each_trial_is_its_own_process_task(tmp_path: Path) -> None:
     log = tmp_path / "pids"
     script = f"""
 import os, time
+import menzoo as mz
 import numpy as np
-import cmenlab.benchmarking.runner as runner_mod
-from cmenlab.benchmarking.runner import ALGORITHM_REGISTRY, BenchmarkRunner
+from cmenlab.benchmarking.runner import BenchmarkRunner
 from cmenlab.problems.base import Problem
 
 log = {str(log)!r}
-gwo = ALGORITHM_REGISTRY["GWO"]
+gwo = mz.get_optimizer("GreyWolfOptimizer")
 
 def _logging_model(**kwargs):
     with open(log, "a") as handle:
@@ -283,7 +289,7 @@ def _logging_model(**kwargs):
     time.sleep(0.2)
     return gwo(**kwargs)
 
-runner_mod.ALGORITHM_REGISTRY["LoggingGWO"] = _logging_model
+algos = {{"LoggingGWO": _logging_model}}
 prob = Problem(
     name="Sphere5",
     fn=lambda x: float(np.sum(np.asarray(x) ** 2)),
@@ -293,7 +299,7 @@ prob = Problem(
     f_global=0.0,
 )
 parallel = (
-    BenchmarkRunner(algorithms=["LoggingGWO"], epoch=5, pop_size=10, n_trials=4, n_jobs=4)
+    BenchmarkRunner(algorithms=algos, epoch=5, pop_size=10, n_trials=4, n_jobs=4)
     .run([prob], verbose=False)
     .stats["Sphere5"]["LoggingGWO"]
     .trials_fitness
@@ -302,7 +308,7 @@ with open(log) as fh:
     worker_pids = set(fh.read().split()) - {{str(os.getpid())}}
 assert len(worker_pids) > 1, worker_pids
 seq = (
-    BenchmarkRunner(algorithms=["LoggingGWO"], epoch=5, pop_size=10, n_trials=4, n_jobs=1)
+    BenchmarkRunner(algorithms=algos, epoch=5, pop_size=10, n_trials=4, n_jobs=1)
     .run([prob], verbose=False)
     .stats["Sphere5"]["LoggingGWO"]
     .trials_fitness
@@ -313,7 +319,7 @@ assert parallel == seq
 
 
 def test_default_budget_runs_every_epoch() -> None:
-    res = BenchmarkRunner(algorithms=["GWO"], epoch=7, pop_size=10, n_trials=1, n_jobs=1).run(
+    res = BenchmarkRunner(algorithms={"GWO": GWO}, epoch=7, pop_size=10, n_trials=1, n_jobs=1).run(
         [_sphere()], verbose=False
     )
     st = res.stats["Sphere5"]["GWO"]
@@ -326,10 +332,12 @@ def test_default_budget_runs_every_epoch() -> None:
 def test_pool_forks_without_deadlock_warning() -> None:
     script = """
 import warnings
+import menzoo as mz
 import numpy as np
 from cmenlab.benchmarking.runner import BenchmarkRunner
 from cmenlab.problems.base import Problem
 
+GWO = mz.get_optimizer("GreyWolfOptimizer")
 prob = Problem(
     name="Sphere5",
     fn=lambda x: float(np.sum(np.asarray(x) ** 2)),
@@ -340,7 +348,9 @@ prob = Problem(
 )
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
-    BenchmarkRunner(algorithms=["GWO"], epoch=3, pop_size=10, n_trials=4, n_jobs=2).run([prob], verbose=False)
+    BenchmarkRunner(algorithms={"GWO": GWO}, epoch=3, pop_size=10, n_trials=4, n_jobs=2).run(
+        [prob], verbose=False
+    )
 fork_warnings = [str(w.message) for w in caught if "fork" in str(w.message)]
 assert not fork_warnings, fork_warnings
 """
@@ -355,10 +365,81 @@ def test_a_live_thread_makes_the_run_sequential() -> None:
     thread.start()
     try:
         with pytest.warns(RuntimeWarning, match="running sequentially"):
-            res = BenchmarkRunner(algorithms=["GWO"], epoch=3, pop_size=10, n_trials=2, n_jobs=2).run(
+            res = BenchmarkRunner(algorithms={"GWO": GWO}, epoch=3, pop_size=10, n_trials=2, n_jobs=2).run(
                 [_sphere()], verbose=False
             )
     finally:
         stop.set()
         thread.join()
     assert res.stats["Sphere5"]["GWO"].n_trials == 2
+
+
+@pytest.mark.parametrize("mode", ["single", "multithread", "multiprocess", "auto"])
+def test_execution_modes_match_sequential(mode: runner_mod.ExecutionMode) -> None:
+    problems = [_sphere()]
+    base = BenchmarkRunner(
+        algorithms={"GWO": GWO}, epoch=4, pop_size=10, n_trials=2, n_jobs=1, mode="single"
+    ).run(problems, verbose=False)
+    res = BenchmarkRunner(algorithms={"GWO": GWO}, epoch=4, pop_size=10, n_trials=2, n_jobs=2, mode=mode).run(
+        problems, verbose=False
+    )
+    assert res.stats["Sphere5"]["GWO"].trials_fitness == base.stats["Sphere5"]["GWO"].trials_fitness
+    assert res.config["mode"] in {"single", "multithread", "multiprocess"}
+    if mode != "auto":
+        assert res.config["mode"] == mode
+
+
+def test_invalid_execution_mode_rejected() -> None:
+    with pytest.raises(ValueError, match="mode must be one of"):
+        BenchmarkRunner(algorithms={"GWO": GWO}, epoch=4, pop_size=10, n_trials=1, mode="bogus")  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize(
+    ("mode", "n_jobs", "expected_parallel"),
+    [
+        ("single", 1, None),
+        ("single", 2, None),
+        ("multithread", 2, False),
+        ("multiprocess", 2, False),
+    ],
+)
+def test_cmenpy_parallel_kwarg_by_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: runner_mod.ExecutionMode,
+    n_jobs: int,
+    *,
+    expected_parallel: bool | None,
+) -> None:
+    seen: list[bool | None] = []
+    real_run_trial = runner_mod.run_trial
+
+    def _spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("parallel"))
+        return real_run_trial(*args, **kwargs)
+
+    monkeypatch.setattr(runner_mod, "run_trial", _spy)
+    monkeypatch.setattr(runner_mod, "_fork_is_safe", lambda: False)  # inspect parent-process calls cleanly
+    if mode == "multiprocess":
+        with pytest.warns(RuntimeWarning, match="running sequentially"):
+            BenchmarkRunner(
+                algorithms={"GWO": GWO}, epoch=2, pop_size=10, n_trials=2, n_jobs=n_jobs, mode=mode
+            ).run([_sphere()], verbose=False)
+    else:
+        BenchmarkRunner(
+            algorithms={"GWO": GWO}, epoch=2, pop_size=10, n_trials=2, n_jobs=n_jobs, mode=mode
+        ).run([_sphere()], verbose=False)
+    assert seen
+    assert all(p is expected_parallel for p in seen)
+
+
+def test_run_trial_passes_parallel_flag_only_when_not_none() -> None:
+    captured: list[dict[str, Any]] = []
+
+    def _recording(**kwargs: Any) -> Any:
+        captured.append(dict(kwargs))
+        return GWO(**kwargs)
+
+    run_trial(_recording, _sphere(), 2, 10, seed=1, parallel=None)
+    run_trial(_recording, _sphere(), 2, 10, seed=1, parallel=False)
+    assert "parallel" not in captured[0]
+    assert captured[1]["parallel"] is False

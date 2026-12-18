@@ -2,9 +2,8 @@ from collections.abc import Iterable
 
 import pytest
 
-from cmenlab.benchmarking.runner import ALGORITHM_REGISTRY
 from cmenlab.problems.base import DimensionError, Problem
-from cmenlab.search import search_optimizer, search_problems
+from cmenlab.search import search_problems
 
 MATH_CATEGORIES = {"Opfunu", "ShiftedOpfunu"}
 ENG_CATEGORIES = {"Enoppy-Chemical", "Enoppy-Process", "Enoppy-Mechanical"}
@@ -78,25 +77,3 @@ def test_unknown_problem_filter_raises() -> None:
 def test_unknown_suite_raises() -> None:
     with pytest.raises(ValueError, match="Unknown problem group"):
         search_problems("no-such-suite")
-
-
-def test_optimizer_swarm_filter_lists_swarm_algorithms() -> None:
-    assert search_optimizer("all", filter="swarm") == ["PSO", "GWO"]
-
-
-def test_optimizer_evolutionary_filter() -> None:
-    assert search_optimizer("all", filter="evolutionary") == ["GA"]
-
-
-def test_optimizer_categories_are_disjoint_and_cover_registry() -> None:
-    filters: tuple[str, ...] = ("swarm", "evolutionary", "physics", "math", "bio")
-    seen: list[str] = []
-    for f in filters:
-        seen.extend(search_optimizer("all", filter=f))  # type: ignore[arg-type]
-    assert len(seen) == len(set(seen))
-    assert set(seen) <= set(ALGORITHM_REGISTRY)
-
-
-def test_optimizer_families_without_members_are_empty() -> None:
-    assert search_optimizer("all", filter="physics") == []
-    assert search_optimizer("all", filter="bio") == []

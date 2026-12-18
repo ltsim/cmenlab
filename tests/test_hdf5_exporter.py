@@ -2,19 +2,28 @@ import json
 from pathlib import Path
 
 import h5py
+import menzoo as mz
 import numpy as np
+import openpyxl
+import pandas as pd
 import pytest
 
+import cmenlab as cml
 from cmenlab.benchmarking.runner import BenchmarkRunner
 from cmenlab.problems.base import Problem
 from cmenlab.problems.registry import load_problem_suite
+from cmenlab.reporting.csv_exporter import export_benchmark_to_csv
+from cmenlab.reporting.excel_exporter import export_benchmark_to_excel
 from cmenlab.reporting.hdf5_exporter import PopulationWriter, export_populations_to_hdf5
+
+GWO = mz.get_optimizer("GreyWolfOptimizer")
+PSO = mz.get_optimizer("PSO")
 
 
 def test_export_populations_to_hdf5_and_manifest(tmp_path: Path) -> None:
     problems = load_problem_suite(suite_type="quick", ndim=5, selected_names=["Ackley01"])
     runner = BenchmarkRunner(
-        algorithms=["GWO", "PSO"],
+        algorithms={"GWO": GWO, "PSO": PSO},
         epoch=6,
         pop_size=10,
         n_trials=2,
@@ -71,7 +80,7 @@ def test_streaming_populations_written_during_run(tmp_path: Path) -> None:
     )
     h5_path = tmp_path / "pops.h5"
     runner = BenchmarkRunner(
-        algorithms=["GWO", "PSO"],
+        algorithms={"GWO": GWO, "PSO": PSO},
         epoch=6,
         pop_size=10,
         n_trials=2,
@@ -170,7 +179,7 @@ def test_context_manager_error_discards_partial_and_manifest(tmp_path: Path) -> 
 
 
 def test_export_rejects_result_without_population_traces(tmp_path: Path) -> None:
-    res = BenchmarkRunner(algorithms=["GWO"], epoch=5, pop_size=10, n_trials=1, n_jobs=1).run(
+    res = BenchmarkRunner(algorithms={"GWO": GWO}, epoch=5, pop_size=10, n_trials=1, n_jobs=1).run(
         [_tiny_problem()], verbose=False
     )
     out = tmp_path / "other.h5"
@@ -182,7 +191,7 @@ def test_export_rejects_result_without_population_traces(tmp_path: Path) -> None
 def test_export_rejects_streamed_result(tmp_path: Path) -> None:
     """A streamed run keeps no traces in memory; exporting it must not write an empty file."""
     res = BenchmarkRunner(
-        algorithms=["GWO"],
+        algorithms={"GWO": GWO},
         epoch=5,
         pop_size=10,
         n_trials=1,
@@ -195,3 +204,58 @@ def test_export_rejects_streamed_result(tmp_path: Path) -> None:
         export_populations_to_hdf5(res, out)
     assert not out.exists()
     assert (tmp_path / "streamed.h5").exists()
+
+
+@pytest.mark.parametrize("save_populations", [False, True])
+def test_hdf5_round_trip_and_direct_exports(tmp_path: Path, *, save_populations: bool) -> None:
+    prof = cml.profile(
+        algorithms={"GWO": GWO, "PSO": PSO},
+        problems=cml.search_problems("quick", ndim=3)[:1],
+        name="H5RoundTrip",
+    )
+    h5_path = tmp_path / f"exp_{int(save_populations)}.h5"
+    res = cml.create(
+        prof,
+        epoch=(4, 6),
+        population=(10, 8),
+        trials=2,
+        seed=42,
+        save_populations=save_populations,
+    ).execute(njobs=1, path=h5_path)
+
+    assert res.path == h5_path
+    assert h5_path.exists()
+    assert all(r.population_traces == {} for r in res)
+
+    loaded = cml.load_benchmark_from_hdf5(h5_path, load_populations=save_populations)
+    assert isinstance(loaded, cml.BenchmarkResults)
+    assert len(loaded) == 2
+    assert loaded.path == h5_path
+    pd.testing.assert_frame_equal(loaded.to_dataframe(), res.to_dataframe(), check_dtype=False)
+    for orig, back in zip(res, loaded, strict=True):
+        assert back.friedman_ranks == orig.friedman_ranks
+        assert back.config["epoch"] == orig.config["epoch"]
+        assert back.config["pop_size"] == orig.config["pop_size"]
+        if save_populations:
+            prob = next(iter(orig.stats))
+            assert len(back.population_traces[prob]["GWO"]) == 2
+            assert np.asarray(back.population_traces[prob]["GWO"][0]["positions"]).ndim == 3
+        else:
+            assert back.population_traces == {}
+
+    # Direct .h5 -> DataFrame, Excel, CSV
+    pd.testing.assert_frame_equal(cml.to_dataframe(h5_path), res.to_dataframe(), check_dtype=False)
+    xlsx_path = export_benchmark_to_excel(h5_path, tmp_path / f"out_{int(save_populations)}.xlsx")
+    assert xlsx_path.exists()
+    assert "Summary Comparison" in openpyxl.load_workbook(xlsx_path).sheetnames
+    csv_paths = export_benchmark_to_csv(h5_path, tmp_path / f"csv_{int(save_populations)}")
+    assert csv_paths["detailed_metrics"].exists()
+    assert csv_paths["trial_results"].exists()
+
+
+def test_load_benchmark_from_hdf5_rejects_wrong_format(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.h5"
+    with h5py.File(bad, "w") as h5:
+        h5.attrs["format_version"] = 1
+    with pytest.raises(ValueError, match="format_version=2"):
+        cml.load_benchmark_from_hdf5(bad)
