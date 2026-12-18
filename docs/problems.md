@@ -19,7 +19,7 @@ Every objective in `cmenlab` is represented by the immutable `Problem` dataclass
 
 ## Bundled benchmark suites
 
-Use `cml.search_problems(*groups, *, filter=None, ndim=None, names=None, exclude=None, strict_dims=True, path=None)` or `cmenlab.problems.registry.load_problem_suite(...)`. Omitting `ndim` returns a lazy `ProblemQuery` (slicable via `query[:k]`) that `@cml.benchmark(ndim=...)` resolves per dimension; passing `ndim` returns `list[Problem]` immediately. You can combine compatible groups such as `cml.search_problems("math", "cec2019")`, whereas mixing incompatible domains (like `"math"` with `"eng"` or `"tsp"`) raises `ValueError`. Incompatible `(problem, ndim)` pairs raise `DimensionError` (a `ValueError` subclass) when `strict_dims=True`, or are skipped when `strict_dims=False`.
+Use `cml.search_problems(*groups, *, filter=None, ndim=None, names=None, exclude=None, strict_dims=True, path=None)` or `cmenlab.problems.registry.load_problem_suite(...)`. Omitting `ndim` returns a lazy `ProblemQuery` (slicable via `query[:k]`) that `cml.profile(..., ndim=...)` resolves per dimension; passing `ndim` returns `list[Problem]` immediately. You can combine compatible groups such as `cml.search_problems("math", "cec2019")`, whereas mixing incompatible domains (like `"math"` with `"eng"` or `"tsp"`) raises `ValueError`. Incompatible `(problem, ndim)` pairs raise `DimensionError` (a `ValueError` subclass) when `strict_dims=True`, or are skipped when `strict_dims=False`.
 
 **Opfunu Standard (`"math"`, `"opfunu-all"`)** provides 37 deterministic scalable functions (`OPFUNU_SCALABLE` in `cmenlab.problems.registry`). All `opfunu` functions require `ndim >= 2`, and `LennardJones` only accepts `6 <= ndim <= 60` (raising `DimensionError` at e.g. `ndim=2` or `5` under `strict_dims=True`, or skipped under `strict_dims=False`). When `numba` is installed (`cmenlab[numba]`), `cmenlab.problems.opfunu_batch` automatically selects batch kernels whenever they match `evaluate`. Because `XinSheYang01` and `Quartic` call unseeded global `np.random`, they are excluded from `OPFUNU_STANDARD_FUNCS` and kept separately in `OPFUNU_STOCHASTIC_FUNCS`.
 
@@ -33,6 +33,6 @@ Use `cml.search_problems(*groups, *, filter=None, ndim=None, names=None, exclude
 
 ## Adapting upstream objects and custom problems
 
-You can pass `opfunu-core`, `enoppy-core`, or `tsp-core` instances directly inside `problems = [...]` on `@cml.benchmark`, or convert them explicitly with `cml.problem(obj, name=...)`. Categories, `f_global`, `x_global`, `violation` (`get_cons`), and `cm.tours` spaces are extracted automatically.
+You can pass `opfunu-core`, `enoppy-core`, or `tsp-core` instances directly inside `problems=[...]` to `cml.profile(...)`, or convert them explicitly with `cml.problem(obj, name=...)`. Categories, `f_global`, `x_global`, `violation` (`get_cons`), and `cm.tours` spaces are extracted automatically.
 
 For custom numba `guvectorize` or NumPy batch objectives, set `vectorized=True` on `cml.Problem` so `fn` evaluates `(n, ndim)` batches at once (`examples/custom_problem.py`). For maximisation objectives, set `sense="max"`: optimizers still minimise `-fn(x)` internally, while `best`, `worst`, `auc_norm`, Friedman ranks, Wilcoxon signs, and Excel highlighting report values in the original maximisation sense.

@@ -47,25 +47,36 @@ uv sync --all-groups
 
 ```python
 import cmenlab as cml
+import menzoo as mz
 
+GWO = mz.get_optimizer("GreyWolfOptimizer")
+PSO = mz.get_optimizer("PSO")
 
-@cml.benchmark(kind="continuous", ndim=(2, 5, 10), seed=42, strict_dims=False)
-class Demo:
-    algorithms = "PSO", "GWO"
-    problems = cml.search_problems("math")[:3]
+my_profile = cml.profile(
+    algorithms=(GWO, PSO),
+    problems=cml.search_problems("math")[:3],
+    kind="continuous",
+    ndim=(2, 5, 10),
+    strict_dims=False,
+)
 
+benchmark = cml.create(
+    my_profile,
+    epoch=(20, 50),
+    population=(50, 20),
+    trials=2,
+    seed=42,
+)
 
-results = cml.run(Demo, epoch=(20, 50), pop_size=(50, 20), n_trials=2)
-
-for result in results:
-    print(result.config.get("ndim"), result.config["epoch"], result.config["pop_size"], result.friedman_ranks)
+results = benchmark.execute(njobs=-1, mode="auto", path="results/demo.h5")
+print(results.to_dataframe())
 ```
 
-`results` holds one `BenchmarkResult` per `(ndim, epoch, pop_size)` slice. Pass the list to `export_benchmark_to_excel`, `export_benchmark_to_csv`, `export_benchmark_report`, or `export_populations_to_hdf5` to write all slices into one output.
+`results` is a `BenchmarkResults` container holding every `(ndim, epoch, population)` slice and persisted to `results/demo.h5`. Reload it later with `cml.load_benchmark_from_hdf5("results/demo.h5")` or export directly via `results.to_excel(...)`, `results.to_csv(...)`, `results.to_report(...)`, or `results.to_dataframe()`.
 
 ## Documentation
 
-Full documentation is available at <https://ltsim.github.io/cmenlab/>. It covers declaring benchmarks with `@cml.benchmark`, configuring budgets and stopping rules, exploring the problem suites (`opfunu`, CEC2005–2022, RWCO 2020, and `tsp-core`), evaluation metrics and statistical tests, and exporting consolidated results to Excel, CSV, or HDF5.
+Full documentation is available at <https://ltsim.github.io/cmenlab/>. It covers configuring benchmarks with `cml.profile()`, `cml.create()`, and `Benchmark.execute()`, parallel execution modes (GIL and free-threading), problem suites (`opfunu`, CEC2005–2022, RWCO 2020, and `tsp-core`), evaluation metrics and statistical tests, and the HDF5-first reporting workflow to pandas, Excel, and CSV.
 
 To preview the Sphinx docs locally with live reload (after `uv sync --all-groups`):
 

@@ -36,8 +36,10 @@ Benchmarking
 Optimizers
 ----------
 
-Built-in optimizers (``PSO``, ``GA``, ``GWO``) are provided by ``menzoo`` and
-registered in :data:`cmenlab.benchmarking.runner.ALGORITHM_REGISTRY`.
+Optimizers are provided by ``menzoo`` (for example
+``menzoo.get_optimizer("GreyWolfOptimizer")``, ``menzoo.get_optimizer("PSO")``,
+``menzoo.get_optimizer("GA")``) or written as custom ``@cm.template`` classes,
+and passed directly to :func:`cmenlab.profile`.
 
 Measures
 --------
