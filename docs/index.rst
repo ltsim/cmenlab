@@ -12,7 +12,7 @@ the entire benchmark into a single Excel, CSV, split-report, or HDF5 output.
 Installation
 ------------
 
-Requires Python 3.11 to 3.15 and `uv <https://github.com/astral-sh/uv>`_.
+Requires Python 3.11 to 3.14 and `uv <https://github.com/astral-sh/uv>`_.
 From the repository root:
 
 .. code-block:: bash

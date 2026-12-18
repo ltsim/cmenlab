@@ -15,7 +15,7 @@ Built-in optimizers (`PSO`, `GA`, `GWO`) come from `menzoo`, and custom `@cm.tem
 
 ## Installation
 
-Requires Python 3.11 to 3.15 and [`uv`](https://github.com/astral-sh/uv). From the repository root:
+Requires Python 3.11 to 3.14 and [`uv`](https://github.com/astral-sh/uv). From the repository root:
 
 ```bash
 uv sync --all-groups
