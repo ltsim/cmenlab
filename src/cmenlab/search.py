@@ -152,7 +152,7 @@ def _matches_exclude(prob: Problem, excluded: set[str]) -> bool:
 class ProblemQuery:
     """Lazy problem selection returned by ``search_problems`` when ``ndim`` is not given.
 
-    Materializes per dimension inside ``cml.profile(..., ndim=...)`` via ``resolve(ndim)``.
+    Materializes per dimension inside ``cml.config(..., ndim=...)`` via ``resolve(ndim)``.
     Supports slicing (``query[:5]``) and direct iteration/length for convenience.
     """
 
@@ -255,7 +255,7 @@ def search_problems(  # noqa: PLR0913  # public discovery entry point
             ``"eng-mechanical"``, ``"tsp"``, ``"quick"``. Mixing incompatible domains
             (continuous vs constrained engineering vs combinatorial) raises ``ValueError``.
         filter: Optional legacy category filter (``"math"``, ``"cec"``, ``"eng"``, ``"tsp"``).
-        ndim: When ``None`` (default), returns a lazy ``ProblemQuery`` that ``cml.profile(...)``
+        ndim: When ``None`` (default), returns a lazy ``ProblemQuery`` that ``cml.config(...)``
             resolves per dimension. When given an ``int`` or sequence of ``int``, resolves
             eagerly and returns ``list[Problem]``.
         names: Restrict to explicit problem names within the selected group(s).
@@ -282,7 +282,7 @@ def search_problems(  # noqa: PLR0913  # public discovery entry point
     if len(kinds) > 1:
         raise ValueError(
             f"Cannot mix incompatible benchmark domains {sorted(kinds)} in search_problems{groups!r}. "
-            "Use separate cml.profile(...) calls per domain."
+            "Use separate cml.config(...) calls per domain."
         )
     query_kind = next(iter(kinds), None)
 

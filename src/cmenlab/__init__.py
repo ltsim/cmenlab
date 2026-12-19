@@ -13,8 +13,10 @@ from cmenlab.benchmarking.runner import (
 from cmenlab.benchmarking.stop import Stop
 from cmenlab.declarative import (
     Benchmark,
+    BenchmarkConfig,
     BenchmarkProfile,
     BenchmarkResults,
+    config,
     create,
     profile,
 )
@@ -44,6 +46,7 @@ __all__ = [
     "CEC_EPOCHS",
     "CEC_POPULATION",
     "Benchmark",
+    "BenchmarkConfig",
     "BenchmarkKind",
     "BenchmarkProfile",
     "BenchmarkResult",
@@ -60,6 +63,7 @@ __all__ = [
     "compute_friedman_ranks",
     "compute_problem_stats",
     "compute_wilcoxon_test",
+    "config",
     "convergence_frame",
     "create",
     "ecdf_frame",

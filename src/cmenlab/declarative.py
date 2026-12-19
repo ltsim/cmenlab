@@ -1,17 +1,19 @@
-"""Declarative benchmark API: ``profile()`` defines, ``create()`` validates, ``execute()`` runs.
+"""Declarative benchmark API: ``config()`` -> ``profile()`` -> ``create()`` -> ``execute()``.
 
 Examples::
 
     import cmenlab as cml
 
-    prof = cml.profile(
-        algorithms={"PSO": PSO, "GWO": GWO},
+    cf = cml.config(
+        epoch=(20, 50),
+        population=(50, 20),
+        ndim=(2, 5, 10),
         problems=cml.search_problems("math", "cec2019"),
         kind="continuous",
-        ndim=(2, 5, 10),
-        name="MathBenchmark",
+        trials=2,
     )
-    bench = cml.create(prof, epoch=(20, 50), population=(50, 20), trials=2, seed=42)
+    prof = cml.profile(algorithms={"PSO": PSO, "GWO": GWO}, config=cf, name="MathBenchmark", seed=42)
+    bench = cml.create(prof)
     results = bench.execute(njobs=-1, path="results/math.h5")
     df = results.to_dataframe()
 """
@@ -169,16 +171,30 @@ class BenchmarkResults(Sequence[BenchmarkResult]):
 
 
 @dataclass(frozen=True)
-class BenchmarkProfile:
-    """Validated immutable definition of algorithms, problems, kind, and dimensions."""
+class BenchmarkConfig:
+    """Validated immutable experimental protocol (problems, budgets, stopping rules, and metrics)."""
 
-    name: str
-    algorithms: tuple[tuple[str, Any], ...]
     problems: tuple[Problem, ...]
     kind: BenchmarkKind
+    profiles: tuple[tuple[int, int], ...]
+    trials: int = 10
     ndims: tuple[int, ...] | None = None
     problems_by_dim: tuple[tuple[int | None, tuple[Problem, ...]], ...] = ()
     multi_dim: bool = False
+    stop: Stop | None = None
+    metric_set: MetricSet | None = None
+    epoch_metrics: EpochMetrics | None = None
+    exact_nfe: bool = True
+
+
+@dataclass(frozen=True)
+class BenchmarkProfile:
+    """Validated immutable association of algorithms, name, and seed with a ``BenchmarkConfig``."""
+
+    name: str
+    algorithms: tuple[tuple[str, Any], ...]
+    config: BenchmarkConfig
+    seed: int = 42
 
 
 def _is_seq(value: object) -> bool:
@@ -245,7 +261,7 @@ def _validate_problems_kind(
         return declared_kind
     if len(inferred) > 1:
         raise ValueError(
-            f"{name}: cannot mix different benchmark kinds {sorted(inferred)} in one BenchmarkProfile. "
+            f"{name}: cannot mix different benchmark kinds {sorted(inferred)} in one BenchmarkConfig. "
             "Separate continuous, constrained, and combinatorial problems into distinct benchmarks."
         )
     return next(iter(inferred))
@@ -332,37 +348,69 @@ def _resolve_problems(
     return final_kind, tuple(by_dim_eager)
 
 
-def profile(  # noqa: PLR0913
-    algorithms: Mapping[str, Any] | Sequence[Any],
-    problems: ProblemQuery | Sequence[object],
+def config(  # noqa: PLR0913
     *,
-    kind: BenchmarkKind | None = None,
+    problems: ProblemQuery | Sequence[object],
+    epoch: int | Sequence[int] = 500,
+    population: int | Sequence[int] = 50,
     ndim: int | Sequence[int] | None = None,
+    kind: BenchmarkKind | None = None,
+    trials: int = 10,
+    stop: Stop | Mapping[str, Any] | None = None,
+    metrics: object = None,
+    epoch_metrics: EpochMetrics | None = None,
+    exact_nfe: bool = True,
     strict_dims: bool = True,
-    name: str = "Benchmark",
-) -> BenchmarkProfile:
-    """Validate and freeze algorithms and problems into a reusable ``BenchmarkProfile``."""
-    if not isinstance(name, str) or not name:
-        raise ValueError(f"benchmark name must be a non-empty str, got {name!r}")
+) -> BenchmarkConfig:
+    """Validate and freeze problems, budgets, stopping rules, and metrics into a ``BenchmarkConfig``."""
     checked_kind = _check_kind(kind)
     ndims, multi_dim = _check_ndims(ndim)
-    algo_map = normalize_algorithms(algorithms)
     final_kind, by_dim = _resolve_problems(
-        name,
+        "config",
         problems,
         ndims,
         checked_kind,
         strict_dims=strict_dims,
     )
+    checked_profiles = _profiles(epoch, population)
+    checked_trials = _positive_int("trials", trials)
+    checked_stop = Stop.coerce(stop)
+    metric_set = _instantiate_metrics(metrics)
     flat_problems = tuple(p for _, group in by_dim for p in group)
-    return BenchmarkProfile(
-        name=name,
-        algorithms=tuple(algo_map.items()),
+    return BenchmarkConfig(
         problems=flat_problems,
         kind=final_kind,
+        profiles=checked_profiles,
+        trials=checked_trials,
         ndims=ndims,
         problems_by_dim=by_dim,
         multi_dim=multi_dim,
+        stop=checked_stop,
+        metric_set=metric_set,
+        epoch_metrics=epoch_metrics,
+        exact_nfe=exact_nfe,
+    )
+
+
+def profile(
+    algorithms: Mapping[str, Any] | Sequence[Any],
+    config: BenchmarkConfig,
+    *,
+    name: str = "Benchmark",
+    seed: int = 42,
+) -> BenchmarkProfile:
+    """Validate and freeze algorithms and seed against a reusable ``BenchmarkConfig``."""
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"benchmark name must be a non-empty str, got {name!r}")
+    if not isinstance(config, BenchmarkConfig):
+        raise TypeError(f"config must be a BenchmarkConfig, got {type(config).__name__}")
+    checked_seed = _check_seed(seed)
+    algo_map = normalize_algorithms(algorithms)
+    return BenchmarkProfile(
+        name=name,
+        algorithms=tuple(algo_map.items()),
+        config=config,
+        seed=checked_seed,
     )
 
 
@@ -405,16 +453,9 @@ class Benchmark:
     """Validated immutable benchmark plan ready to run via ``execute()``."""
 
     profile: BenchmarkProfile
-    profiles: tuple[tuple[int, int], ...]
-    trials: int
-    seed: int
-    stop: Stop | None
-    metric_set: MetricSet | None
-    epoch_metrics: EpochMetrics | None
-    exact_nfe: bool
-    save_populations: bool
-    population_dtype: str
-    population_stride: int
+    save_populations: bool = False
+    population_dtype: str = "float32"
+    population_stride: int = 1
 
     def execute(
         self,
@@ -422,40 +463,39 @@ class Benchmark:
         njobs: int = -1,
         mode: ExecutionMode = "auto",
         path: str | Path | None = None,
-        save_populations: bool | None = None,
         verbose: bool = False,
     ) -> BenchmarkResults:
         """Execute every ``(ndim, epoch, population)`` slice and optionally persist to HDF5."""
-        effective_save_pops = self.save_populations if save_populations is None else bool(save_populations)
+        cfg = self.profile.config
         algo_map = dict(self.profile.algorithms)
-        dim_slices = self.profile.problems_by_dim or ((None, self.profile.problems),)
+        dim_slices = cfg.problems_by_dim or ((None, cfg.problems),)
 
         # Build every runner first so an invalid mode or config fails before any slice runs.
         plan: list[tuple[int | None, list[Problem], BenchmarkRunner]] = []
         for dim, probs in dim_slices:
-            for ep, pop in self.profiles:
+            for ep, pop in cfg.profiles:
                 runner = BenchmarkRunner(
                     algorithms=algo_map,
                     epoch=ep,
                     pop_size=pop,
-                    n_trials=self.trials,
+                    n_trials=cfg.trials,
                     n_jobs=njobs,
-                    seed_base=self.seed,
+                    seed_base=self.profile.seed,
                     mode=mode,
-                    exact_nfe=self.exact_nfe,
-                    save_populations=effective_save_pops,
+                    exact_nfe=cfg.exact_nfe,
+                    save_populations=self.save_populations,
                     population_dtype=self.population_dtype,
                     population_stride=self.population_stride,
-                    stop=self.stop,
-                    metric_set=self.metric_set,
-                    epoch_metrics=self.epoch_metrics,
+                    stop=cfg.stop,
+                    metric_set=cfg.metric_set,
+                    epoch_metrics=cfg.epoch_metrics,
                 )
                 plan.append((dim, list(probs), runner))
 
         results: list[BenchmarkResult] = []
         for dim, probs, runner in plan:
             res = runner.run(probs, verbose=verbose, suite=self.profile.name)
-            res.config["kind"] = self.profile.kind
+            res.config["kind"] = cfg.kind
             if dim is not None:
                 res.config["ndim"] = dim
             results.append(res)
@@ -466,7 +506,7 @@ class Benchmark:
             out = Path(path)
             if out.is_dir() or str(path).endswith("/"):
                 out = out / f"{self.profile.name}.h5"
-            export_benchmark_to_hdf5(results, out, include_populations=effective_save_pops)
+            export_benchmark_to_hdf5(results, out, include_populations=self.save_populations)
             for res in results:
                 res.population_traces.clear()
             return BenchmarkResults(tuple(results), path=out)
@@ -474,17 +514,9 @@ class Benchmark:
         return BenchmarkResults(tuple(results), path=None)
 
 
-def create(  # noqa: PLR0913
+def create(
     bench_profile: BenchmarkProfile,
     *,
-    epoch: int | Sequence[int] = 500,
-    population: int | Sequence[int] = 50,
-    trials: int = 10,
-    seed: int = 42,
-    stop: Stop | Mapping[str, Any] | None = None,
-    metrics: object = None,
-    epoch_metrics: EpochMetrics | None = None,
-    exact_nfe: bool = True,
     save_populations: bool = False,
     population_dtype: str = "float32",
     population_stride: int = 1,
@@ -492,42 +524,38 @@ def create(  # noqa: PLR0913
     """Validate execution settings for a ``BenchmarkProfile`` and return a reusable ``Benchmark``."""
     if not isinstance(bench_profile, BenchmarkProfile):
         raise TypeError(f"bench_profile must be a BenchmarkProfile, got {type(bench_profile).__name__}")
-    checked_trials = _positive_int("trials", trials)
-    checked_seed = _check_seed(seed)
-    checked_profiles = _profiles(epoch, population)
-    checked_stop = Stop.coerce(stop)
-    metric_set = _instantiate_metrics(metrics)
-
+    cfg = bench_profile.config
     algo_map = dict(bench_profile.algorithms)
-    for ep, pop in checked_profiles:
+    for ep, pop in cfg.profiles:
         BenchmarkRunner(
             algorithms=algo_map,
             epoch=ep,
             pop_size=pop,
-            n_trials=checked_trials,
-            seed_base=checked_seed,
-            exact_nfe=exact_nfe,
+            n_trials=cfg.trials,
+            seed_base=bench_profile.seed,
+            exact_nfe=cfg.exact_nfe,
             save_populations=save_populations,
             population_dtype=population_dtype,
             population_stride=population_stride,
-            stop=checked_stop,
-            metric_set=metric_set,
-            epoch_metrics=epoch_metrics,
+            stop=cfg.stop,
+            metric_set=cfg.metric_set,
+            epoch_metrics=cfg.epoch_metrics,
         )
 
     return Benchmark(
         profile=bench_profile,
-        profiles=checked_profiles,
-        trials=checked_trials,
-        seed=checked_seed,
-        stop=checked_stop,
-        metric_set=metric_set,
-        epoch_metrics=epoch_metrics,
-        exact_nfe=exact_nfe,
         save_populations=save_populations,
         population_dtype=population_dtype,
         population_stride=population_stride,
     )
 
 
-__all__ = ["Benchmark", "BenchmarkProfile", "BenchmarkResults", "create", "profile"]
+__all__ = [
+    "Benchmark",
+    "BenchmarkConfig",
+    "BenchmarkProfile",
+    "BenchmarkResults",
+    "config",
+    "create",
+    "profile",
+]
