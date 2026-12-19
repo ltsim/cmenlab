@@ -2,7 +2,7 @@
 
 ## Running benchmarks
 
-The snippets in this guide reuse this `demo_profile`:
+The snippets in this guide reuse this `demo_config` and `demo_profile`:
 
 ```python
 import menzoo as mz
@@ -12,59 +12,55 @@ import cmenlab as cml
 PSO = mz.get_optimizer("PSO")
 GWO = mz.get_optimizer("GreyWolfOptimizer")
 
-demo_profile = cml.profile(
-    algorithms={"PSO": PSO, "GWO": GWO},
+demo_config = cml.config(
     problems=cml.search_problems("quick"),
-    kind="continuous",
+    epoch=(20, 50),
+    population=(50, 20),
     ndim=(2, 5),
-    name="Demo",
+    kind="continuous",
+    trials=2,
 )
-
-bench = cml.create(demo_profile, epoch=(20, 50), population=(50, 20), trials=2, seed=42)
+demo_profile = cml.profile(algorithms={"PSO": PSO, "GWO": GWO}, config=demo_config, name="Demo", seed=42)
+bench = cml.create(demo_profile)
 results = bench.execute(njobs=-1, path="output/demo.h5")
 
 for result in results:
     print(result.config["ndim"], result.config["epoch"], result.config["pop_size"], result.friedman_ranks)
 ```
 
-Use `cml.profile(algorithms=..., problems=..., kind=..., ndim=..., strict_dims=True, name="Benchmark")` to validate and freeze algorithms and problems into an immutable `BenchmarkProfile`. `kind` selects one of the five `BenchmarkKind` domains (`"continuous"`, `"constrained"`, `"combinatorial"`, `"discrete"`, `"mixed"`); when omitted, it is inferred from the problems and checked across every resolved problem. `ndim` takes an integer or sequence of integers to materialize a lazy `ProblemQuery` per dimension. Passing `ndim` to fixed-dimension kinds (`"constrained"`, `"combinatorial"`) or an unsupported dimension raises `DimensionError`, unless `strict_dims=False` skips incompatible `(problem, ndim)` pairs.
+The declarative API separates four distinct roles:
 
-`algorithms` accepts a tuple/sequence of optimizer templates (from `menzoo.get_optimizer(...)` or custom `@cm.template` classes) or a dict mapping display names to templates; `problems` holds a lazy `ProblemQuery` or a sequence of `cml.Problem` objects.
+1. **`cml.config(...)` -> `BenchmarkConfig`** (experimental protocol & domain): validates and freezes `problems`, `epoch`, `population`, `ndim`, `kind`, `trials`, `stop`, `metrics`, `epoch_metrics`, `exact_nfe`, and `strict_dims`. `kind` selects one of the five `BenchmarkKind` domains (`"continuous"`, `"constrained"`, `"combinatorial"`, `"discrete"`, `"mixed"`); when omitted, it is inferred from the problems and checked across every resolved problem. `ndim` takes an integer or sequence of integers to materialize a lazy `ProblemQuery` per dimension. Passing `ndim` to fixed-dimension kinds (`"constrained"`, `"combinatorial"`) or an unsupported dimension raises `DimensionError`, unless `strict_dims=False` skips incompatible `(problem, ndim)` pairs. `problems` accepts a lazy `ProblemQuery` or a sequence of `cml.Problem` objects (or raw `opfunu`/`enoppy`/`tsplib` objects).
+2. **`cml.profile(algorithms, config, *, name="Benchmark", seed=42)` -> `BenchmarkProfile`** (algorithms, name, and seed): binds a sequence or mapping of optimizer templates (from `menzoo.get_optimizer(...)` or custom `@cm.template` classes), a run name, and a base seed to a reusable `BenchmarkConfig`. Trial `i` receives seed `seed + i`.
+3. **`cml.create(bench_profile, *, save_populations=False, population_dtype="float32", population_stride=1)` -> `Benchmark`** (executor & population recording policy): validates runner settings and configures whether population trajectories are recorded.
+4. **`bench.execute(*, njobs=-1, mode="auto", path=None, verbose=False)` -> `BenchmarkResults`** (runtime parallelism & HDF5 persistence): executes every `(ndim, epoch, population)` slice and optionally persists the results to HDF5.
 
-In `cml.create()`, `epoch` and `population` set the per-trial budget. Passing sequences to both pairs them via `zip`, creating one **paired profile** per `(epoch, population)` pair; a scalar is broadcast against the other sequence (`epoch=(20, 50), population=20` runs two profiles with population 20). `execute()` always returns a `BenchmarkResults` sequence containing one `BenchmarkResult` per `(ndim, epoch, population)` slice.
+In `cml.config()`, `epoch` and `population` set the per-trial budget. Passing sequences to both pairs them via `zip`, creating one **paired profile** per `(epoch, population)` pair; a scalar is broadcast against the other sequence (`epoch=(20, 50), population=20` runs two profiles with population 20). `execute()` always returns a `BenchmarkResults` sequence containing one `BenchmarkResult` per `(ndim, epoch, population)` slice.
 
-`trials` sets the number of independent trials per `(algorithm, problem)` pair, with trial `i` receiving seed `seed + i`. `execute(njobs=-1, mode="auto")` selects `"multithread"` on free-threaded Python and `"multiprocess"` on GIL Python (`mode` accepts `"auto" | "single" | "multithread" | "multiprocess"`). In `"multithread"` and `"multiprocess"` modes, `cmenpy` `parallel=False` is set automatically.
+`trials` sets the number of independent trials per `(algorithm, problem)` pair. `execute(njobs=-1, mode="auto")` selects `"multithread"` on free-threaded Python and `"multiprocess"` on GIL Python (`mode` accepts `"auto" | "single" | "multithread" | "multiprocess"`). In `"multithread"` and `"multiprocess"` modes, `cmenpy` `parallel=False` is set automatically.
 
 ## Stopping criteria
 
 ```python
-limited_profile = cml.profile(
-    algorithms=(GWO,),
+limited_config = cml.config(
     problems=cml.search_problems("quick", ndim=10),
-    kind="continuous",
-    name="Limited",
-)
-results = cml.create(
-    limited_profile,
     epoch=50,
     population=20,
+    kind="continuous",
     trials=3,
-    seed=42,
     stop=cml.Stop(max_fe=5000, max_time=30.0, max_early_stop=100),
-).execute()
+)
+limited_profile = cml.profile(algorithms=(GWO,), config=limited_config, name="Limited", seed=42)
+results = cml.create(limited_profile).execute()
 ```
 
-`Stop(max_epoch=…, max_fe=…, max_time=…, max_early_stop=…)` requires at least one criterion; the first one met ends the trial. `max_early_stop` counts consecutive epochs without improvement of the global best. If `stop` does not define `max_fe`, `create()` / `execute()` adds the exact cap `(epoch + 1) × population`: the initial population plus `epoch` full epochs of a fixed-size optimizer. Profiles with the same `epoch × population` then differ by one population of evaluations; for one shared budget (the CEC MaxFES convention) pass `stop=cml.Stop(max_fe=...)`. `stop=` accepts a `Stop` or a dictionary with the same keys. Beware: `max_epoch` also caps the profile with the most epochs.
+`Stop(max_epoch=…, max_fe=…, max_time=…, max_early_stop=…)` requires at least one criterion; the first one met ends the trial. `max_early_stop` counts consecutive epochs without improvement of the global best. If `stop` does not define `max_fe`, `BenchmarkRunner` adds the exact cap `(epoch + 1) × population`: the initial population plus `epoch` full epochs of a fixed-size optimizer. Profiles with the same `epoch × population` then differ by one population of evaluations; for one shared budget (the CEC MaxFES convention) pass `stop=cml.Stop(max_fe=...)`. `stop=` accepts a `Stop` or a dictionary with the same keys. Beware: `max_epoch` also caps the profile with the most epochs.
 
 ## HDF5 persistence and population trajectories
 
 ```python
 bench = cml.create(
     demo_profile,
-    epoch=(20, 50),
-    population=(50, 20),
-    trials=2,
-    seed=42,
     save_populations=True,  # disabled by default
     population_stride=5,    # store every 5th epoch
 )
@@ -74,7 +70,7 @@ results = bench.execute(njobs=-1, path="output/populations.h5")
 loaded = cml.load_benchmark_from_hdf5("output/populations.h5")
 ```
 
-Passing `path=` to `execute()` writes a single consolidated `.h5` file across all `(ndim, epoch, population)` slices and clears in-memory `population_traces` to keep RAM usage low. `save_populations=False` by default; pass `save_populations=True` to `create()` or `execute()` to persist full population trajectories alongside the benchmark results.
+Passing `path=` to `execute()` writes a single consolidated `.h5` file across all `(ndim, epoch, population)` slices and clears in-memory `population_traces` to keep RAM usage low. `save_populations=False` by default; pass `save_populations=True` (along with `population_dtype` and `population_stride`) to `cml.create()` to persist full population trajectories alongside the benchmark results.
 
 For low-level `BenchmarkRunner(save_populations=True)` results, `export_populations_to_hdf5(results, "output/populations.h5")` writes population traces directly.
 
@@ -130,7 +126,7 @@ mz.get_optimizer("GreyWolfOptimizer")                     # single optimizer tem
 
 `search_problems(*groups, *, filter=None, ndim=None, names=None, exclude=None, strict_dims=True, path=None)` accepts `"math"`, `"shifted"`, `"cec"` / `"cec2005"`–`"cec2022"`, `"eng"`, `"eng-chemical"`, `"eng-process"`, `"eng-mechanical"`, `"tsp"`, and `"quick"`. Mixing incompatible domains (such as continuous `"math"` with constrained `"eng"` or combinatorial `"tsp"`) raises `ValueError`.
 
-With `ndim=None` (default), `search_problems` returns a lazy slicable `ProblemQuery` resolved per dimension by `cml.profile(..., ndim=...)`; passing an `int` or sequence of `int` resolves eagerly to `list[Problem]`. When `strict_dims=True` (default), incompatible `(problem, ndim)` pairs raise `DimensionError` (for instance `opfunu` with `ndim < 2`, `LennardJones` outside `[6, 60]`, `CEC2019` `F1`/`F2`/`F3` at `ndim=10`, or passing `ndim` to fixed-dimension `"eng"`/`"tsp"` groups); `strict_dims=False` skips incompatible functions. `path` loads `.tsp`/`.atsp` files from a directory for `"tsp"`, `exclude` drops named problems, and legacy `filter` accepts `"math"`, `"cec"`, `"eng"`, `"tsp"`, or `None`.
+With `ndim=None` (default), `search_problems` returns a lazy slicable `ProblemQuery` resolved per dimension by `cml.config(..., ndim=...)`; passing an `int` or sequence of `int` resolves eagerly to `list[Problem]`. When `strict_dims=True` (default), incompatible `(problem, ndim)` pairs raise `DimensionError` (for instance `opfunu` with `ndim < 2`, `LennardJones` outside `[6, 60]`, `CEC2019` `F1`/`F2`/`F3` at `ndim=10`, or passing `ndim` to fixed-dimension `"eng"`/`"tsp"` groups); `strict_dims=False` skips incompatible functions. `path` loads `.tsp`/`.atsp` files from a directory for `"tsp"`, `exclude` drops named problems, and legacy `filter` accepts `"math"`, `"cec"`, `"eng"`, `"tsp"`, or `None`.
 
 Optimizer discovery lives in `menzoo` (`menzoo.find_optimizers(...)`, `menzoo.get_optimizer(...)`, `menzoo.describe_optimizer(...)`).
 
@@ -139,7 +135,7 @@ Optimizer discovery lives in `menzoo` (`menzoo.find_optimizers(...)`, `menzoo.ge
 Every `BenchmarkResults` converts to pandas DataFrames, so you can analyze, plot or export it your own way:
 
 ```python
-results = cml.create(demo_profile, epoch=50, population=20, trials=3, seed=42).execute()
+results = cml.create(demo_profile).execute()
 
 results.to_dataframe()         # one row per (ndim, epoch, pop_size, problem, algorithm)
 results.trials_dataframe()     # one row per trial: problem, algorithm, trial, seed, fitness, time_s, nfe
@@ -218,7 +214,9 @@ class OwnBest:
         return min(t.fitness for t in trials)
 
 
-results = cml.create(demo_profile, epoch=20, population=20, trials=2, metrics=FinalGap).execute()
+cf = cml.config(problems=cml.search_problems("quick", ndim=10), epoch=20, population=20, trials=2, metrics=FinalGap)
+prof = cml.profile(algorithms={"PSO": PSO, "GWO": GWO}, config=cf, name="FinalGapDemo", seed=42)
+results = cml.create(prof).execute()
 stats = results.stats["Opfunu_Ackley01_10D"]["GWO"]
 print(stats.values["final_gap"])
 ```
@@ -243,7 +241,14 @@ def fit_spread(positions, fitness):
     return fitness.max() - fitness.min()
 
 
-results = cml.create(demo_profile, epoch=30, population=20, epoch_metrics={"fit_spread": fit_spread}).execute()
+cf = cml.config(
+    problems=cml.search_problems("quick", ndim=10),
+    epoch=30,
+    population=20,
+    epoch_metrics={"fit_spread": fit_spread},
+)
+prof = cml.profile(algorithms={"PSO": PSO, "GWO": GWO}, config=cf, name="EpochMetricDemo", seed=42)
+results = cml.create(prof).execute()
 results.to_dataframe()[["fit_spread_mean", "fit_spread_final"]]
 ```
 
@@ -256,11 +261,11 @@ from enoppy.paper_based.rwco_2020 import WeldedBeamDesignProblem
 from opfunu.name_based import Ackley01
 
 
-mixed_profile = cml.profile(
-    algorithms={"PSO": PSO, "GWO": GWO},
-    problems=[Ackley01(ndim=10), WeldedBeamDesignProblem(), *cml.search_problems("quick")],
-    name="Mixed",
-)
+cont_cf = cml.config(problems=[Ackley01(ndim=10), *cml.search_problems("quick", ndim=10)], epoch=20, population=20)
+eng_cf = cml.config(problems=[WeldedBeamDesignProblem()], epoch=20, population=20)
+
+cont_profile = cml.profile(algorithms={"PSO": PSO, "GWO": GWO}, config=cont_cf, name="Continuous")
+eng_profile = cml.profile(algorithms={"PSO": PSO, "GWO": GWO}, config=eng_cf, name="Engineering")
 ```
 
 Objects are recognised by their attributes (`lb`, `ub`, `evaluate`; enoppy ones also have `get_cons`). Default names are `Opfunu_<Class>_<D>D` and `Enoppy_<Class>_<D>D`; pass `cml.problem(obj, name=…)` to choose another.
@@ -277,11 +282,12 @@ An optimizer is a `@cm.template` class with `initialize(self, ctx)` and `evolve(
 Pass your custom `@cm.template` directly to `cml.profile(...)`—no registration required:
 
 ```python
+cf = cml.config(problems=cml.search_problems("quick", ndim=10)[:1], epoch=50, population=20, kind="continuous", trials=3)
 prof = cml.profile(
     algorithms=(GaussianSearch, GWO),  # or {"GaussianSearch": GaussianSearch, "GWO": GWO}
-    problems=cml.search_problems("quick", ndim=10)[:1],
-    kind="continuous",
+    config=cf,
     name="WithOwn",
+    seed=42,
 )
 ```
 

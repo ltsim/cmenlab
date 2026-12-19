@@ -1,16 +1,19 @@
 # CEC experimental specifications
 
 ## 1. Fixed-budget rule (`Epochs × Population = 50,000 NFE`)
-To test sensitivity to swarm size versus iterations under a fixed **50,000 NFE** budget and **30 independent trials** (CEC convention), pass `cml.CEC_EPOCHS` and `cml.CEC_POPULATION` (paired tuples of equal length) to `cml.create()`:
+To test sensitivity to swarm size versus iterations under a fixed **50,000 NFE** budget and **30 independent trials** (CEC convention), pass `cml.CEC_EPOCHS` and `cml.CEC_POPULATION` (paired tuples of equal length) to `cml.config()`:
 
 ```python
-bench = cml.create(
-    prof,
+cf = cml.config(
+    problems=cml.search_problems("cec2014", ndim=30),
     epoch=cml.CEC_EPOCHS,          # (10, 50, 100, 250, 500, 1000, 2000, 5000)
     population=cml.CEC_POPULATION, # (5000, 1000, 500, 200, 100, 50, 25, 10)
+    kind="continuous",
     trials=30,
     stop=cml.Stop(max_fe=50_000),
 )
+prof = cml.profile(algorithms={"GWO": GWO, "PSO": PSO}, config=cf, name="CEC", seed=42)
+bench = cml.create(prof)
 results = bench.execute(njobs=-1, path="results/cec.h5")
 ```
 

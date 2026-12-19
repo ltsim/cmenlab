@@ -6,6 +6,11 @@ The main names are re-exported by the package: ``import cmenlab as cml``.
 Declarative API
 ---------------
 
+Four-layer workflow: :func:`cmenlab.declarative.config` (:class:`~cmenlab.declarative.BenchmarkConfig`)
+-> :func:`cmenlab.declarative.profile` (:class:`~cmenlab.declarative.BenchmarkProfile`)
+-> :func:`cmenlab.declarative.create` (:class:`~cmenlab.declarative.Benchmark`)
+-> :meth:`~cmenlab.declarative.Benchmark.execute` (:class:`~cmenlab.declarative.BenchmarkResults`).
+
 .. automodule:: cmenlab.declarative
    :members:
 
