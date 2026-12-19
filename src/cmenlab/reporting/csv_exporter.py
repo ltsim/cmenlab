@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 
 def export_benchmark_to_csv(
-    result: BenchmarkResult | Sequence[BenchmarkResult],
+    result: BenchmarkResult | Sequence[BenchmarkResult] | str | Path,
     output_dir: str | Path = "benchmark_csv",
 ) -> dict[str, Path]:
     """Export benchmark metrics to CSV tables in one flat ``output_dir``.

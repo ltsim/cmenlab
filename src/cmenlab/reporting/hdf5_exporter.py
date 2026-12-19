@@ -1,23 +1,28 @@
-"""HDF5 exporter for per-iteration population trajectories across benchmark runs.
+"""HDF5 persistence for benchmark results and per-iteration population trajectories.
 
-Two entry points share one layout:
+Three entry points:
 
-* ``export_populations_to_hdf5(result, path)`` writes a finished ``BenchmarkResult``.
-* ``PopulationWriter`` streams ``(problem, algorithm)`` blocks while a run is in progress.
-  It is single-writer by design: only the process that owns the file may call it.
+* ``export_benchmark_to_hdf5(result, path)`` persists complete benchmark results (format_version 2),
+  optionally including population traces.
+* ``load_benchmark_from_hdf5(path)`` reconstructs ``BenchmarkResults`` from a format_version 2 file.
+* ``export_populations_to_hdf5(result, path)`` and ``PopulationWriter`` write population traces only.
+  ``PopulationWriter`` is single-writer by design: only the process that owns the file may call it.
 """
 
 from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import asdict, fields
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, Self, SupportsFloat, SupportsInt, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, SupportsFloat, SupportsInt, cast
 
 import h5py
 import numpy as np
 
+from cmenlab.measures.base import ProblemAlgorithmStats
+from cmenlab.measures.inference import FriedmanTestResult, WilcoxonComparison
 from cmenlab.reporting._meta import cfg_int, git_sha
 from cmenlab.reporting._profiles import as_result_list, labelled
 
@@ -25,9 +30,38 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from types import TracebackType
 
-    from cmenlab.benchmarking.metrics import ProblemAlgorithmStats
     from cmenlab.benchmarking.runner import BenchmarkResult
+    from cmenlab.declarative import BenchmarkResults
     from cmenlab.problems.base import Problem
+
+FORMAT_VERSION = 2
+
+_STATS_FLOAT_1D = (
+    "trials_fitness",
+    "trials_time_s",
+    "trials_cv",
+    "trials_init_best",
+    "mean_convergence",
+    "mean_nfe_trajectory",
+    "diversity_trajectory",
+    "exploration_trajectory",
+    "exploitation_trajectory",
+)
+_STATS_INT_1D = ("trials_nfe",)
+_STATS_RAGGED_2D = (
+    ("trials_convergence", "trials_conv_lengths"),
+    ("trials_nfe_trajectory", "trials_nfe_lengths"),
+)
+_STATS_NON_SCALARS = (
+    frozenset({"problem_name", "algorithm_name", "values", "stop_reasons", "trials_epoch_series"})
+    | frozenset(_STATS_FLOAT_1D)
+    | frozenset(_STATS_INT_1D)
+    | frozenset(name for name, _ in _STATS_RAGGED_2D)
+)
+_STATS_SCALARS = tuple(f.name for f in fields(ProblemAlgorithmStats) if f.name not in _STATS_NON_SCALARS)
+_STATS_INT_SCALARS = frozenset({"ndim", "n_trials"})
+_STATS_BOOL_SCALARS = frozenset({"maximize"})
+_STATS_STR_SCALARS = frozenset({"problem_category"})
 
 
 class _RunStamp(NamedTuple):
@@ -267,6 +301,261 @@ def _write_trials(a_grp: h5py.Group, trials: list[dict[str, object]], compressio
         t_grp.create_dataset("nfe", data=np.asarray(trace["nfe_trajectory"], dtype=np.int64))
 
 
+def export_benchmark_to_hdf5(  # noqa: PLR0913  # public exporter options
+    result: BenchmarkResult | Sequence[BenchmarkResult],
+    output_path: str | Path,
+    *,
+    include_populations: bool = False,
+    run_id: str | None = None,
+    manifest_path: str | Path | None = None,
+    compression: str = "lzf",
+) -> Path:
+    """Persist complete benchmark result(s) to one HDF5 file (``format_version = 2``).
+
+    Writes atomically via ``<output_path>.partial`` and renames on completion; deletes the partial file
+    on error. Appends manifest JSONL record(s) only when ``manifest_path`` is explicitly provided.
+    """
+    results = as_result_list(result)
+    if not results:
+        raise ValueError("Cannot export an empty result sequence")
+    pairs = labelled(results)
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(f"{out.name}.partial")
+    stamp = _new_stamp(run_id)
+    cfg0 = results[0].config
+
+    try:
+        with h5py.File(tmp, "w", track_order=True) as h5:
+            h5.attrs["format_version"] = FORMAT_VERSION
+            h5.attrs["run_id"] = stamp.run_id
+            h5.attrs["created_at"] = stamp.created_at
+            h5.attrs["git_sha"] = stamp.git_sha
+            h5.attrs["suite"] = str(cfg0.get("suite", "Custom"))
+            h5.attrs["kind"] = str(cfg0.get("kind", ""))
+            h5.attrs["mode"] = str(cfg0.get("mode", ""))
+            h5.attrs["n_trials"] = cfg_int(cfg0, "n_trials")
+            h5.attrs["seed_base"] = cfg_int(cfg0, "seed_base")
+            h5.attrs["profile_labels"] = json.dumps([lbl for lbl, _ in pairs])
+
+            for label, res in pairs:
+                prof_grp = h5.create_group(label, track_order=True)
+                _write_profile_attrs(prof_grp, res)
+                probs_grp = prof_grp.create_group("problems", track_order=True)
+                for prob_name, algo_dict in res.stats.items():
+                    p_grp = probs_grp.create_group(prob_name, track_order=True)
+                    if algo_dict:
+                        first = next(iter(algo_dict.values()))
+                        _write_problem_attrs(p_grp, first.problem_category, first.ndim, first.f_global)
+                        p_grp.attrs["maximize"] = bool(first.maximize)
+                    for algo_name, st in algo_dict.items():
+                        a_grp = p_grp.create_group(algo_name)
+                        _write_stats(a_grp, st, compression)
+                        if (
+                            include_populations
+                            and prob_name in res.population_traces
+                            and algo_name in res.population_traces[prob_name]
+                        ):
+                            _write_trials(
+                                a_grp.create_group("populations"),
+                                res.population_traces[prob_name][algo_name],
+                                compression,
+                            )
+                h5.flush()
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+    tmp.replace(out)
+    if manifest_path is not None:
+        manifest = Path(manifest_path)
+        for res in results:
+            ndims = sorted({_stats_problem_info(s)[1] for s in res.stats.values() if s})
+            _append_manifest(manifest, res.config, stamp, out, problems=list(res.stats), ndims=ndims)
+    return out
+
+
+def load_benchmark_from_hdf5(path: str | Path, *, load_populations: bool = False) -> BenchmarkResults:
+    """Reconstruct ``BenchmarkResults`` from a ``format_version = 2`` benchmark HDF5 file."""
+    from cmenlab.benchmarking.runner import BenchmarkResult  # noqa: PLC0415  # circular import
+    from cmenlab.declarative import BenchmarkResults  # noqa: PLC0415  # circular import
+
+    h5_path = Path(path)
+    results: list[BenchmarkResult] = []
+    with h5py.File(h5_path, "r") as h5:
+        raw_ver = h5.attrs.get("format_version")
+        if raw_ver is None or int(cast("str | SupportsInt", raw_ver)) != FORMAT_VERSION:
+            raise ValueError(
+                f"{h5_path} is not a format_version={FORMAT_VERSION} benchmark metrics HDF5 file "
+                f"(got format_version={raw_ver!r})"
+            )
+        labels = cast("list[str]", json.loads(str(h5.attrs["profile_labels"])))
+        for label in labels:
+            prof_grp = h5[label]
+            if not isinstance(prof_grp, h5py.Group):
+                raise TypeError(f"Profile entry {label!r} in {h5_path} is not an HDF5 group")
+            config = cast("dict[str, object]", json.loads(str(prof_grp.attrs["config"])))
+            friedman_ranks: dict[str, float] = {
+                str(k): float(v) for k, v in json.loads(str(prof_grp.attrs["friedman_ranks"])).items()
+            }
+            raw_ft = str(prof_grp.attrs["friedman_test"])
+            friedman_test = FriedmanTestResult(**json.loads(raw_ft)) if raw_ft else None
+            raw_wilc = cast(
+                "dict[str, dict[str, dict[str, Any]]]", json.loads(str(prof_grp.attrs["wilcoxon"]))
+            )
+            wilcoxon_results: dict[str, dict[str, WilcoxonComparison]] = {
+                prob: {algo: WilcoxonComparison(**data) for algo, data in by_a.items()}
+                for prob, by_a in raw_wilc.items()
+            }
+            stats: dict[str, dict[str, ProblemAlgorithmStats]] = {}
+            pop_traces: dict[str, dict[str, list[dict[str, object]]]] = {}
+            if "problems" in prof_grp and isinstance(prof_grp["problems"], h5py.Group):
+                probs_grp = prof_grp["problems"]
+                for prob_name in probs_grp:
+                    p_grp = probs_grp[prob_name]
+                    if not isinstance(p_grp, h5py.Group):
+                        continue
+                    stats[prob_name] = {}
+                    for algo_name in p_grp:
+                        a_grp = p_grp[algo_name]
+                        if not isinstance(a_grp, h5py.Group):
+                            continue
+                        stats[prob_name][algo_name] = _read_stats(a_grp, prob_name, algo_name)
+                        if (
+                            load_populations
+                            and "populations" in a_grp
+                            and isinstance(a_grp["populations"], h5py.Group)
+                        ):
+                            pop_traces.setdefault(prob_name, {})[algo_name] = _read_trials(
+                                a_grp["populations"]
+                            )
+            results.append(
+                BenchmarkResult(
+                    stats=stats,
+                    wilcoxon_results=wilcoxon_results,
+                    friedman_ranks=friedman_ranks,
+                    config=config,
+                    friedman_test=friedman_test,
+                    population_traces=pop_traces,
+                )
+            )
+    return BenchmarkResults(tuple(results), path=h5_path)
+
+
+def _write_profile_attrs(prof_grp: h5py.Group, res: BenchmarkResult) -> None:
+    cfg = res.config
+    prof_grp.attrs["config"] = json.dumps(cfg, default=str)
+    prof_grp.attrs["epoch"] = cfg_int(cfg, "epoch")
+    prof_grp.attrs["pop_size"] = cfg_int(cfg, "pop_size")
+    if cfg.get("ndim") is not None:
+        prof_grp.attrs["ndim"] = cfg_int(cfg, "ndim")
+    prof_grp.attrs["n_trials"] = cfg_int(cfg, "n_trials")
+    prof_grp.attrs["seed_base"] = cfg_int(cfg, "seed_base")
+    prof_grp.attrs["exact_nfe"] = bool(cfg.get("exact_nfe", True))
+    prof_grp.attrs["suite"] = str(cfg.get("suite", "Custom"))
+    prof_grp.attrs["ref_algo"] = str(cfg.get("ref_algo", ""))
+    if cfg.get("tol") is not None:
+        prof_grp.attrs["tol"] = float(cast("str | SupportsFloat", cfg["tol"]))
+    if cfg.get("feas_tol") is not None:
+        prof_grp.attrs["feas_tol"] = float(cast("str | SupportsFloat", cfg["feas_tol"]))
+    prof_grp.attrs["friedman_ranks"] = json.dumps(res.friedman_ranks)
+    prof_grp.attrs["friedman_test"] = (
+        json.dumps(asdict(res.friedman_test)) if res.friedman_test is not None else ""
+    )
+    prof_grp.attrs["wilcoxon"] = json.dumps(
+        {p: {a: asdict(w) for a, w in by_a.items()} for p, by_a in res.wilcoxon_results.items()}
+    )
+
+
+def _write_stats(a_grp: h5py.Group, st: ProblemAlgorithmStats, compression: str) -> None:
+    for name in _STATS_SCALARS:
+        a_grp.attrs[name] = getattr(st, name)
+    a_grp.attrs["values"] = json.dumps(st.values)
+    a_grp.attrs["stop_reasons"] = json.dumps(st.stop_reasons)
+    a_grp.attrs["trials_epoch_series"] = json.dumps(st.trials_epoch_series)
+    for name in _STATS_FLOAT_1D:
+        arr = np.asarray(getattr(st, name), dtype=np.float64)
+        a_grp.create_dataset(name, data=arr, compression=compression if arr.size > 0 else None)
+    for name in _STATS_INT_1D:
+        arr = np.asarray(getattr(st, name), dtype=np.int64)
+        a_grp.create_dataset(name, data=arr, compression=compression if arr.size > 0 else None)
+    for name, len_name in _STATS_RAGGED_2D:
+        _write_ragged_2d(a_grp, name, len_name, getattr(st, name), compression)
+
+
+def _read_stats(a_grp: h5py.Group, prob_name: str, algo_name: str) -> ProblemAlgorithmStats:
+    kwargs: dict[str, object] = {"problem_name": prob_name, "algorithm_name": algo_name}
+    for name in _STATS_SCALARS:
+        raw = a_grp.attrs[name]
+        if name in _STATS_INT_SCALARS:
+            kwargs[name] = int(cast("str | SupportsInt", raw))
+        elif name in _STATS_BOOL_SCALARS:
+            kwargs[name] = bool(raw)
+        elif name in _STATS_STR_SCALARS:
+            kwargs[name] = str(raw)
+        else:
+            kwargs[name] = float(cast("str | SupportsFloat", raw))
+    kwargs["values"] = json.loads(str(a_grp.attrs["values"]))
+    kwargs["stop_reasons"] = json.loads(str(a_grp.attrs["stop_reasons"]))
+    raw_es = a_grp.attrs.get("trials_epoch_series")
+    kwargs["trials_epoch_series"] = json.loads(str(raw_es)) if raw_es is not None else []
+    for name in _STATS_FLOAT_1D:
+        kwargs[name] = np.asarray(a_grp[name], dtype=np.float64).tolist()
+    for name in _STATS_INT_1D:
+        kwargs[name] = np.asarray(a_grp[name], dtype=np.int64).tolist()
+    for name, len_name in _STATS_RAGGED_2D:
+        kwargs[name] = _read_ragged_2d(a_grp, name, len_name)
+    return ProblemAlgorithmStats(**kwargs)  # ty: ignore[invalid-argument-type]
+
+
+def _write_ragged_2d(
+    grp: h5py.Group, name: str, len_name: str, rows: Sequence[Sequence[float]], compression: str
+) -> None:
+    if not rows:
+        grp.create_dataset(name, data=np.empty((0, 0), dtype=np.float64))
+        grp.create_dataset(len_name, data=np.empty(0, dtype=np.int32))
+        return
+    lengths = np.asarray([len(r) for r in rows], dtype=np.int32)
+    max_len = max(len(r) for r in rows)
+    arr = np.full((len(rows), max_len), np.nan, dtype=np.float64)
+    for i, r in enumerate(rows):
+        if r:
+            arr[i, : len(r)] = r
+    grp.create_dataset(name, data=arr, compression=compression if arr.size > 0 else None)
+    grp.create_dataset(len_name, data=lengths)
+
+
+def _read_ragged_2d(grp: h5py.Group, name: str, len_name: str) -> list[list[float]]:
+    if name not in grp or len_name not in grp:
+        return []
+    arr = np.asarray(grp[name], dtype=np.float64)
+    lengths = np.asarray(grp[len_name], dtype=np.int32)
+    return [arr[i, : int(n)].tolist() for i, n in enumerate(lengths)]
+
+
+def _read_trials(pop_grp: h5py.Group) -> list[dict[str, object]]:
+    trials: list[dict[str, object]] = []
+    for key in sorted(pop_grp):
+        t_grp = pop_grp[key]
+        if not isinstance(t_grp, h5py.Group):
+            continue
+        trials.append(
+            {
+                "seed": int(cast("str | SupportsInt", t_grp.attrs["seed"])),
+                "best_fitness": float(cast("str | SupportsFloat", t_grp.attrs["best_fitness"])),
+                "runtime_s": float(cast("str | SupportsFloat", t_grp.attrs["runtime_s"])),
+                "nfe": int(cast("str | SupportsInt", t_grp.attrs["nfe"])),
+                "stop_reason": str(t_grp.attrs["stop_reason"]),
+                "positions": np.asarray(t_grp["positions"]),
+                "pop_sizes": np.asarray(t_grp["pop_sizes"], dtype=np.int32),
+                "global_best_fit": np.asarray(t_grp["global_best_fit"], dtype=np.float64),
+                "nfe_trajectory": np.asarray(t_grp["nfe"], dtype=np.int64),
+            }
+        )
+    return trials
+
+
 def _append_manifest(  # noqa: PLR0913  # record fields are passed explicitly
     manifest: Path,
     cfg: Mapping[str, object],
@@ -291,4 +580,10 @@ def _append_manifest(  # noqa: PLR0913  # record fields are passed explicitly
         fh.write(json.dumps(record) + "\n")
 
 
-__all__ = ["PopulationWriter", "export_populations_to_hdf5"]
+__all__ = [
+    "FORMAT_VERSION",
+    "PopulationWriter",
+    "export_benchmark_to_hdf5",
+    "export_populations_to_hdf5",
+    "load_benchmark_from_hdf5",
+]

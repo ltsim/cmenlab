@@ -4,10 +4,12 @@ cmenlab
 **cmenlab** benchmarks metaheuristic optimizers on top of
 `cmenpy <https://pypi.org/project/cmenpy/>`_,
 `menzoo <https://pypi.org/project/menzoo/>`_ and
-`tsp-core <https://pypi.org/project/tsp-core/>`_. There is no CLI—you declare a
-benchmark class in Python, run trials across dimensions and ``(epoch, pop_size)``
-budgets, compute per-cell metrics and non-parametric hypothesis tests, and export
-the entire benchmark into a single Excel, CSV, split-report, or HDF5 output.
+`tsp-core <https://pypi.org/project/tsp-core/>`_. There is no CLI—you configure an
+experimental protocol with ``cml.config(...)``, bind algorithms and seed with
+``cml.profile(...)``, build an executor with ``cml.create(...)``, run trials across
+dimensions and ``(epoch, population)`` budgets with ``benchmark.execute(...)``,
+compute per-cell metrics and non-parametric hypothesis tests, and persist or export
+results via HDF5, pandas, Excel, CSV, or split reports.
 
 Installation
 ------------

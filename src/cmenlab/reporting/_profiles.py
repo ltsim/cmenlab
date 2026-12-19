@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from cmenlab.reporting._meta import cfg_int
@@ -11,8 +12,12 @@ if TYPE_CHECKING:
     from cmenlab.benchmarking.runner import BenchmarkResult
 
 
-def as_result_list(value: BenchmarkResult | Sequence[BenchmarkResult]) -> list[BenchmarkResult]:
-    """Normalise a single result or a sequence of results to a list (a single result is never a Sequence)."""
+def as_result_list(value: BenchmarkResult | Sequence[BenchmarkResult] | str | Path) -> list[BenchmarkResult]:
+    """Normalise a single result, a sequence of results, or an HDF5 metrics file path to a list."""
+    if isinstance(value, str | Path):
+        from cmenlab.reporting.hdf5_exporter import load_benchmark_from_hdf5  # noqa: PLC0415
+
+        return list(load_benchmark_from_hdf5(value))
     return list(value) if isinstance(value, Sequence) else [value]
 
 

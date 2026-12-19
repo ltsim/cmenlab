@@ -1,16 +1,18 @@
-"""Tests for typed @cml.benchmark, multi-group search_problems, CEC/RWCO/TSP suites, and DimensionError."""
+"""Tests for config/profile/create/execute, multi-group search_problems, CEC/RWCO/TSP, and DimensionError."""
 
 from __future__ import annotations
 
 import math
 
+import menzoo as mz
 import pytest
 
 import cmenlab as cml
-from cmenlab.benchmarking.runner import BenchmarkResult
 from cmenlab.problems.base import Problem
 from cmenlab.problems.opfunu_suite import get_opfunu_problem
 from cmenlab.search import ProblemQuery
+
+GWO = mz.get_optimizer("GreyWolfOptimizer")
 
 
 def test_search_problems_math_lazy_and_eager() -> None:
@@ -46,12 +48,12 @@ def test_search_problems_multigroup_and_domain_mismatch() -> None:
 def test_dimension_error_is_value_error_and_rejects_ndim_1() -> None:
     assert issubclass(cml.DimensionError, ValueError)
 
-    class BadDimBench:
-        algorithms = ("GWO",)
-        problems = cml.search_problems("math")
-
     with pytest.raises(cml.DimensionError):
-        cml.benchmark(kind="continuous", ndim=(1, 5), seed=42)(BadDimBench)
+        cml.config(
+            problems=cml.search_problems("math"),
+            kind="continuous",
+            ndim=(1, 5),
+        )
 
 
 @pytest.mark.parametrize("ndim", [2, 5])
@@ -86,19 +88,19 @@ def test_fixed_dimension_kinds_reject_ndim() -> None:
     with pytest.raises(cml.DimensionError):
         cml.search_problems("tsp", ndim=10)
 
-    class MechWithDim:
-        algorithms = ("GWO",)
-        problems = cml.search_problems("eng-mechanical")
+    with pytest.raises(cml.DimensionError):
+        cml.config(
+            problems=cml.search_problems("eng-mechanical"),
+            kind="constrained",
+            ndim=10,
+        )
 
     with pytest.raises(cml.DimensionError):
-        cml.benchmark(kind="constrained", ndim=10)(MechWithDim)
-
-    class TspWithDim:
-        algorithms = ("GWO",)
-        problems = cml.search_problems("tsp")
-
-    with pytest.raises(cml.DimensionError):
-        cml.benchmark(kind="combinatorial", ndim=10)(TspWithDim)
+        cml.config(
+            problems=cml.search_problems("tsp"),
+            kind="combinatorial",
+            ndim=10,
+        )
 
 
 def test_engineering_rwco_subgroups_and_union() -> None:
@@ -122,31 +124,40 @@ def test_engineering_rwco_subgroups_and_union() -> None:
 
 
 def test_combinatorial_tsp_end_to_end() -> None:
-    @cml.benchmark(kind="combinatorial", seed=7)
-    class TspBench:
-        algorithms = ("GWO",)
-        problems = cml.search_problems("tsp")[:1]
-
-    result = cml.run(TspBench, epoch=3, pop_size=6, n_trials=1, n_jobs=1)
-    assert isinstance(result, BenchmarkResult)
-    assert result.config["kind"] == "combinatorial"
-    assert result.config["seed_base"] == 7
+    cf = cml.config(
+        problems=cml.search_problems("tsp")[:1],
+        kind="combinatorial",
+        epoch=3,
+        population=6,
+        trials=1,
+    )
+    prof = cml.profile(algorithms={"GWO": GWO}, config=cf, name="TspBench", seed=7)
+    results = cml.create(prof).execute(njobs=1)
+    assert isinstance(results, cml.BenchmarkResults)
+    assert len(results) == 1
+    assert results.config["kind"] == "combinatorial"
+    assert results.config["seed_base"] == 7
 
     prob = cml.search_problems("tsp")[:1].resolve()[0]
-    st = result.stats[prob.name]["GWO"]
+    st = results.stats[prob.name]["GWO"]
     assert math.isfinite(st.best)
     if prob.f_global is not None:
         assert st.best >= prob.f_global - 1e-9
 
 
 def test_multidim_continuous_benchmark() -> None:
-    @cml.benchmark(kind="continuous", ndim=(2, 5), seed=7, strict_dims=False)
-    class QuickBench:
-        algorithms = ("GWO",)
-        problems = cml.search_problems("quick")
-
-    results = cml.run(QuickBench, epoch=2, pop_size=5, n_trials=1, n_jobs=1)
-    assert isinstance(results, list)
+    cf = cml.config(
+        problems=cml.search_problems("quick"),
+        kind="continuous",
+        ndim=(2, 5),
+        strict_dims=False,
+        epoch=2,
+        population=5,
+        trials=1,
+    )
+    prof = cml.profile(algorithms=(GWO,), config=cf, name="QuickBench", seed=7)
+    results = cml.create(prof).execute(njobs=1)
+    assert isinstance(results, cml.BenchmarkResults)
     assert len(results) == 2
     assert [r.config["ndim"] for r in results] == [2, 5]
     assert all(r.config["kind"] == "continuous" for r in results)

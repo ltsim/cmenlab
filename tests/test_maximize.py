@@ -2,6 +2,7 @@
 
 import math
 
+import menzoo as mz
 import numpy as np
 import pytest
 
@@ -14,6 +15,8 @@ from cmenlab.benchmarking.metrics import (
 )
 from cmenlab.benchmarking.runner import BenchmarkRunner
 from cmenlab.problems.base import Problem
+
+ALGOS = {"GWO": mz.get_optimizer("GreyWolfOptimizer"), "GA": mz.get_optimizer("GA")}
 
 
 def _cell(algo: str, fitness: list[float], *, maximize: bool) -> ProblemAlgorithmStats:
@@ -77,7 +80,7 @@ def test_runner_passes_the_sense_to_statistics_and_wilcoxon() -> None:
         up=[5.0] * 3,
         sense="max",
     )
-    res = BenchmarkRunner(algorithms=["GWO", "GA"], epoch=20, pop_size=15, n_trials=7).run(
+    res = BenchmarkRunner(algorithms=ALGOS, epoch=20, pop_size=15, n_trials=7).run(
         [problem], verbose=False
     )
     cells = res.stats["inverted_sphere"]

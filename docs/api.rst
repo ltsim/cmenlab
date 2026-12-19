@@ -6,6 +6,11 @@ The main names are re-exported by the package: ``import cmenlab as cml``.
 Declarative API
 ---------------
 
+Four-layer workflow: :func:`cmenlab.declarative.config` (:class:`~cmenlab.declarative.BenchmarkConfig`)
+-> :func:`cmenlab.declarative.profile` (:class:`~cmenlab.declarative.BenchmarkProfile`)
+-> :func:`cmenlab.declarative.create` (:class:`~cmenlab.declarative.Benchmark`)
+-> :meth:`~cmenlab.declarative.Benchmark.execute` (:class:`~cmenlab.declarative.BenchmarkResults`).
+
 .. automodule:: cmenlab.declarative
    :members:
 
@@ -36,8 +41,10 @@ Benchmarking
 Optimizers
 ----------
 
-Built-in optimizers (``PSO``, ``GA``, ``GWO``) are provided by ``menzoo`` and
-registered in :data:`cmenlab.benchmarking.runner.ALGORITHM_REGISTRY`.
+Optimizers are provided by ``menzoo`` (for example
+``menzoo.get_optimizer("GreyWolfOptimizer")``, ``menzoo.get_optimizer("PSO")``,
+``menzoo.get_optimizer("GA")``) or written as custom ``@cm.template`` classes,
+and passed directly to :func:`cmenlab.profile`.
 
 Measures
 --------

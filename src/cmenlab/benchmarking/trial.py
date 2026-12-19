@@ -181,6 +181,7 @@ def run_trial(  # noqa: PLR0913  # trial configuration; options after pop_size a
     population_dtype: str = "float32",
     population_stride: int = 1,
     epoch_metrics: EpochMetrics | None = None,
+    parallel: bool | None = None,
 ) -> TrialResult:
     """Run ``algorithm`` once on ``problem``.
 
@@ -191,7 +192,7 @@ def run_trial(  # noqa: PLR0913  # trial configuration; options after pop_size a
     history = _History()
     history.setup(evaluator.sign, epoch_metrics or {}, population_dtype if save_populations else None)
     terminator, reasons = _terminator(dict(termination or {}))
-    model = algorithm(seed=seed)
+    model = algorithm(seed=seed, parallel=parallel) if parallel is not None else algorithm(seed=seed)
     bounds = (
         None
         if problem.space is not None

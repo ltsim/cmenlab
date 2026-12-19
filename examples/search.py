@@ -1,4 +1,6 @@
-"""Discover problems by domain/group and optimizers by family with search_problems / search_optimizer."""
+"""Discover problems with cml.search_problems and optimizers with menzoo.find_optimizers."""
+
+import menzoo as mz
 
 import cmenlab as cml
 
@@ -13,16 +15,21 @@ print(
 )
 print("first math problems:", [p.name for p in math_problems[:3]])
 
-for family in ("swarm", "evolutionary"):
-    print(f"{family:13s}", cml.search_optimizer("all", filter=family))
+for taxonomy in ("swarm", "evolutionary"):
+    found = mz.find_optimizers(taxonomy=taxonomy, primary_only=True)
+    print(f"{taxonomy:13s}", list(found)[:5])
 
-
-# Lazy ProblemQuery plugs straight into a typed @cml.benchmark:
-@cml.benchmark(kind="continuous", ndim=5, seed=42)
-class Swarms:
-    algorithms = tuple(cml.search_optimizer("all", filter="swarm")[:3])
-    problems = cml.search_problems("quick")[:1]
-
-
-result = cml.run(Swarms, epoch=20, pop_size=20, n_trials=2)
-print("ran:", list(result.stats[next(iter(result.stats))]))
+# Lazy ProblemQuery and menzoo optimizer dicts plug straight into cml.config() / cml.profile():
+swarms = dict(list(mz.find_optimizers(taxonomy="swarm", primary_only=True).items())[:3])
+cf = cml.config(
+    problems=cml.search_problems("quick")[:1],
+    epoch=20,
+    population=20,
+    ndim=5,
+    kind="continuous",
+    trials=2,
+)
+prof = cml.profile(algorithms=swarms, config=cf, name="Swarms", seed=42)
+bench = cml.create(prof)
+results = bench.execute()
+print("ran:", list(results.stats[next(iter(results.stats))]))

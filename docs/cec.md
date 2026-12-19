@@ -1,15 +1,20 @@
 # CEC experimental specifications
 
 ## 1. Fixed-budget rule (`Epochs × Population = 50,000 NFE`)
-To test sensitivity to swarm size versus iterations under a fixed **50,000 NFE** budget and **30 independent trials** (CEC convention), pass paired `epoch` and `pop_size` tuples of equal length:
+To test sensitivity to swarm size versus iterations under a fixed **50,000 NFE** budget and **30 independent trials** (CEC convention), pass `cml.CEC_EPOCHS` and `cml.CEC_POPULATION` (paired tuples of equal length) to `cml.config()`:
 
 ```python
-cml.run(
-    Demo,
-    epoch=(10, 50, 100, 250, 500, 1000, 2000, 5000),
-    pop_size=(5000, 1000, 500, 200, 100, 50, 25, 10),
-    n_trials=30,
+cf = cml.config(
+    problems=cml.search_problems("cec2014", ndim=30),
+    epoch=cml.CEC_EPOCHS,          # (10, 50, 100, 250, 500, 1000, 2000, 5000)
+    population=cml.CEC_POPULATION, # (5000, 1000, 500, 200, 100, 50, 25, 10)
+    kind="continuous",
+    trials=30,
+    stop=cml.Stop(max_fe=50_000),
 )
+prof = cml.profile(algorithms={"GWO": GWO, "PSO": PSO}, config=cf, name="CEC", seed=42)
+bench = cml.create(prof)
+results = bench.execute(njobs=-1, path="results/cec.h5")
 ```
 
 | Profile | Epochs ($T$) | Population ($P$) | NFE ($T \times P$) | Regime focus |
@@ -23,7 +28,7 @@ cml.run(
 | `2000-25` | 2000 | 25 | 50,000 | Deep exploitation / local neighborhood |
 | `5000-10` | 5000 | 10 | 50,000 | Extreme asymptotic trajectory |
 
-Each index of the paired `epoch` and `pop_size` tuples defines one profile. Without an explicit `Stop(max_fe=50_000)`, `cml.run()` caps trials at `(epoch + 1) × pop_size` evaluations (initial population plus `epoch` epochs); pass `stop=cml.Stop(max_fe=50_000)` to enforce a strictly equal evaluation budget across profiles (see [Architecture & Execution Model](architecture.md)).
+Each index of the paired `epoch` and `population` tuples defines one profile. Without an explicit `Stop(max_fe=50_000)`, `benchmark.execute()` caps trials at `(epoch + 1) × population` evaluations (initial population plus `epoch` epochs); pass `stop=cml.Stop(max_fe=50_000)` to enforce a strictly equal evaluation budget across profiles (see [Architecture & Execution Model](architecture.md)).
 
 ## 2. Dimensions
 

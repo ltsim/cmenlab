@@ -1,14 +1,14 @@
 import multiprocessing as mp
 import os
+import sys
 import threading
 import warnings
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-import menzoo as mz
 import numpy as np
 
 from cmenlab.benchmarking.metrics import (
@@ -30,15 +30,60 @@ from cmenlab.reporting.hdf5_exporter import PopulationWriter
 if TYPE_CHECKING:
     import pandas as pd
 
-# name -> cmenpy @cm.template optimizer; register your own the same way
-ALGORITHM_REGISTRY: dict[str, Any] = {
-    "PSO": mz.ParticleSwarmOptimization,
-    "GA": mz.GeneticAlgorithm,
-    "GWO": mz.GreyWolfOptimizer,
-}
+ExecutionMode = Literal["auto", "single", "multithread", "multiprocess"]
+EXECUTION_MODES: tuple[str, ...] = ("auto", "single", "multithread", "multiprocess")
 
 _EPOCH_RANGE: tuple[int, int] = (1, 100_000)
 _POP_RANGE: tuple[int, int] = (5, 10_000)
+
+
+def _algorithm_name(algo: Any) -> str:  # noqa: ANN401  # callable / cmenpy template
+    name = (
+        getattr(algo, "alias", None)
+        or getattr(getattr(algo, "model_class", None), "__name__", None)
+        or getattr(algo, "__name__", None)
+        or type(algo).__name__
+    )
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"cannot determine a non-empty name for algorithm {algo!r}")
+    return name
+
+
+def normalize_algorithms(algorithms: Mapping[str, Any] | Sequence[Any]) -> dict[str, Any]:
+    """Validate and normalize algorithms given as a ``{name: model}`` mapping or a sequence of models."""
+    if isinstance(algorithms, Mapping):
+        pairs = list(algorithms.items())
+    elif isinstance(algorithms, Sequence) and not isinstance(algorithms, str | bytes):
+        pairs = [(_algorithm_name(algo), algo) for algo in algorithms]
+    else:
+        raise TypeError(
+            f"algorithms must be a mapping or sequence of callables, got {type(algorithms).__name__}"
+        )
+    if not pairs:
+        raise ValueError("algorithms must not be empty")
+    normalized: dict[str, Any] = {}
+    for name, algo in pairs:
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"algorithm names must be non-empty strings, got {name!r}")
+        if not callable(algo):
+            raise TypeError(f"algorithm {name!r} must be callable, got {type(algo).__name__}")
+        if name in normalized:
+            raise ValueError(f"duplicate algorithm name {name!r}; pass a mapping to alias them")
+        normalized[name] = algo
+    return normalized
+
+
+def _is_free_threaded() -> bool:
+    fn = getattr(sys, "_is_gil_enabled", None)
+    return callable(fn) and not fn()
+
+
+def _resolve_mode(mode: ExecutionMode, workers: int) -> Literal["single", "multithread", "multiprocess"]:
+    if workers <= 1 or mode == "single":
+        return "single"
+    if mode == "auto":
+        return "multithread" if _is_free_threaded() else "multiprocess"
+    return mode
 
 
 @dataclass
@@ -100,15 +145,19 @@ class _TaskSettings:
     population_dtype: str
     population_stride: int
     epoch_metrics: EpochMetrics | None = None
+    parallel: bool | None = None
 
 
 def _run_algorithm_trials(
-    algo_name: str, problem: Problem, cfg: _TaskSettings, trial_indices: range
+    algorithm: Any,  # noqa: ANN401  # a cmenpy @cm.template model
+    problem: Problem,
+    cfg: _TaskSettings,
+    trial_indices: range,
 ) -> list[TrialResult]:
     """Run ``trial_indices`` of one algorithm on one problem, in order (seed = seed_base + trial index)."""
     return [
         run_trial(
-            ALGORITHM_REGISTRY[algo_name],
+            algorithm,
             problem,
             cfg.epoch,
             cfg.pop_size,
@@ -118,12 +167,20 @@ def _run_algorithm_trials(
             population_dtype=cfg.population_dtype,
             population_stride=cfg.population_stride,
             epoch_metrics=cfg.epoch_metrics,
+            parallel=cfg.parallel,
         )
         for trial_idx in trial_indices
     ]
 
 
-def _warm_up(algo_name: str, problem: Problem, pop_size: int, epoch_metrics: EpochMetrics | None) -> None:
+def _warm_up(
+    algorithm: Any,  # noqa: ANN401  # a cmenpy @cm.template model
+    problem: Problem,
+    pop_size: int,
+    epoch_metrics: EpochMetrics | None,
+    *,
+    parallel: bool | None = None,
+) -> None:
     """Compile kernels and epoch metrics before timing and forking, without calling the real objective."""
     dummy = Problem(
         name="warm-up",
@@ -132,7 +189,7 @@ def _warm_up(algo_name: str, problem: Problem, pop_size: int, epoch_metrics: Epo
         low=problem.low,
         up=problem.up,
     )
-    run_trial(ALGORITHM_REGISTRY[algo_name], dummy, 2, pop_size, seed=0, epoch_metrics=epoch_metrics)
+    run_trial(algorithm, dummy, 2, pop_size, seed=0, epoch_metrics=epoch_metrics, parallel=parallel)
 
 
 _TASKS = Path("/proc/self/task")  # one entry per OS thread of this process (Linux)
@@ -156,6 +213,7 @@ def _fork_is_safe() -> bool:
     return len(list(_TASKS.iterdir())) == 1
 
 
+_POOL_ALGORITHMS: dict[str, Any] = {}
 _POOL_PROBLEMS: list[Problem] = []
 _POOL_SETTINGS: list[_TaskSettings] = []
 
@@ -164,7 +222,12 @@ def _exec_pool_task(task: tuple[int, str, range]) -> tuple[int, str, range, list
     """Top-level pool worker: the ``trial_indices`` of one (problem, algorithm) pair."""
     p_idx, a_name, trial_indices = task
     prob_local, cfg = _POOL_PROBLEMS[p_idx], _POOL_SETTINGS[0]
-    return p_idx, a_name, trial_indices, _run_algorithm_trials(a_name, prob_local, cfg, trial_indices)
+    return (
+        p_idx,
+        a_name,
+        trial_indices,
+        _run_algorithm_trials(_POOL_ALGORITHMS[a_name], prob_local, cfg, trial_indices),
+    )
 
 
 class BenchmarkRunner:
@@ -172,13 +235,14 @@ class BenchmarkRunner:
 
     def __init__(  # noqa: PLR0913, PLR0917  # public run configuration; flags are keyword-only
         self,
-        algorithms: list[str] | None = None,
+        algorithms: Mapping[str, Any] | Sequence[Any],
         epoch: int = 500,
         pop_size: int = 50,
         n_trials: int = 10,
         n_jobs: int = 1,
         seed_base: int = 42,
         *,
+        mode: ExecutionMode = "auto",
         exact_nfe: bool = True,
         save_populations: bool = False,
         population_dtype: str = "float32",
@@ -188,10 +252,11 @@ class BenchmarkRunner:
         metric_set: MetricSet | None = None,
         epoch_metrics: EpochMetrics | None = None,
     ) -> None:
-        self.algorithm_names = algorithms or list(ALGORITHM_REGISTRY.keys())
-        for a in self.algorithm_names:
-            if a not in ALGORITHM_REGISTRY:
-                raise ValueError(f"Unknown algorithm '{a}'. Available: {list(ALGORITHM_REGISTRY.keys())}")
+        if mode not in EXECUTION_MODES:
+            raise ValueError(f"mode must be one of {list(EXECUTION_MODES)}, got {mode!r}")
+        self.algorithms: dict[str, Any] = normalize_algorithms(algorithms)
+        self.algorithm_names: list[str] = list(self.algorithms)
+        self.mode: ExecutionMode = mode
 
         self.metric_set = metric_set
         self.epoch_metrics = epoch_metrics
@@ -275,12 +340,13 @@ class BenchmarkRunner:
             maximize=prob.sense == "max",
         )
 
-    def _execute(
+    def _execute(  # noqa: PLR0913  # private helper; all arguments are required
         self,
         problems: list[Problem],
         cfg: _TaskSettings,
         *,
         workers: int,
+        mode: Literal["single", "multithread", "multiprocess"],
         verbose: bool,
         writer: PopulationWriter | None,
     ) -> dict[tuple[int, str], list[TrialResult]]:
@@ -300,7 +366,7 @@ class BenchmarkRunner:
             results[(p_idx, a_name)] = trials
 
         pool_size = min(workers, total * self.n_trials)
-        if pool_size > 1 and not _fork_is_safe():
+        if mode == "multiprocess" and pool_size > 1 and not _fork_is_safe():
             warnings.warn(
                 "cmenlab: running sequentially; the process pool needs fork, and this process either has no "
                 "fork (Windows) or keeps threads across a fork (a Python thread, numba's parallel threading "
@@ -309,7 +375,10 @@ class BenchmarkRunner:
                 stacklevel=3,
             )
             pool_size = 1
-        if pool_size > 1:
+        if pool_size > 1 and mode == "multithread":
+            self._execute_threads(problems, keys, cfg, pool_size=pool_size, verbose=verbose, deliver=deliver)
+            return results
+        if pool_size > 1 and mode == "multiprocess":
             self._execute_pool(problems, keys, cfg, pool_size=pool_size, verbose=verbose, deliver=deliver)
             return results
 
@@ -320,8 +389,75 @@ class BenchmarkRunner:
                     f"[{task_idx}/{total}] Running {a_name} on {prob.name} ({self.n_trials} trials)...",
                     flush=True,
                 )
-            deliver(p_idx, a_name, _run_algorithm_trials(a_name, prob, cfg, range(cfg.n_trials)))
+            deliver(
+                p_idx,
+                a_name,
+                _run_algorithm_trials(self.algorithms[a_name], prob, cfg, range(cfg.n_trials)),
+            )
         return results
+
+    def _drain_futures(
+        self,
+        futures: list[Future[tuple[int, str, range, list[TrialResult]]]],
+        problems: list[Problem],
+        keys: list[tuple[int, str]],
+        *,
+        verbose: bool,
+        deliver: Callable[[int, str, list[TrialResult]], None],
+    ) -> None:
+        """Collect per-trial futures and call ``deliver`` once per ``(problem, algorithm)`` in order."""
+        total = len(keys)
+        done: dict[tuple[int, str], dict[int, TrialResult]] = {key: {} for key in keys}
+        finished = 0
+        for fut in as_completed(futures):
+            p_idx, a_name, indices, trials = fut.result()
+            part = done[(p_idx, a_name)]
+            part.update(zip(indices, trials, strict=True))
+            if len(part) < self.n_trials:
+                continue
+            finished += 1
+            if verbose:
+                print(f"[{finished}/{total}] Done {a_name} on {problems[p_idx].name}", flush=True)
+            deliver(p_idx, a_name, [part[i] for i in range(self.n_trials)])
+
+    def _execute_threads(  # noqa: PLR0913  # private helper; all arguments are required
+        self,
+        problems: list[Problem],
+        keys: list[tuple[int, str]],
+        cfg: _TaskSettings,
+        *,
+        pool_size: int,
+        verbose: bool,
+        deliver: Callable[[int, str, list[TrialResult]], None],
+    ) -> None:
+        """Run ``keys`` on a thread pool, one task per trial."""
+
+        def _task(p_idx: int, a_name: str, chunk: range) -> tuple[int, str, range, list[TrialResult]]:
+            return (
+                p_idx,
+                a_name,
+                chunk,
+                _run_algorithm_trials(self.algorithms[a_name], problems[p_idx], cfg, chunk),
+            )
+
+        if verbose:
+            print(
+                f"Running pool ({pool_size} threads) over {len(problems)} problem(s) x "
+                f"{len(self.algorithm_names)} algorithm(s), {self.n_trials} trial(s) each...",
+                flush=True,
+            )
+        pool = ThreadPoolExecutor(max_workers=pool_size)
+        try:
+            futures = [
+                pool.submit(_task, p_idx, a_name, range(i, i + 1))
+                for p_idx, a_name in keys
+                for i in range(self.n_trials)
+            ]
+            self._drain_futures(futures, problems, keys, verbose=verbose, deliver=deliver)
+        except BaseException:
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+        pool.shutdown(wait=True)
 
     def _execute_pool(  # noqa: PLR0913  # private helper; all arguments are required
         self,
@@ -337,10 +473,9 @@ class BenchmarkRunner:
 
         ``deliver`` is called once per (problem, algorithm) pair, with its trials in order.
         """
-        # fork workers inherit these module globals, so problems and settings are never pickled
-        global _POOL_PROBLEMS, _POOL_SETTINGS  # noqa: PLW0603  # fork workers inherit these globals
-        total = len(keys)
-        _POOL_PROBLEMS, _POOL_SETTINGS = problems, [cfg]
+        # fork workers inherit these module globals, so algorithms, problems and settings are never pickled
+        global _POOL_ALGORITHMS, _POOL_PROBLEMS, _POOL_SETTINGS  # noqa: PLW0603
+        _POOL_ALGORITHMS, _POOL_PROBLEMS, _POOL_SETTINGS = self.algorithms, problems, [cfg]
         try:
             if verbose:
                 print(
@@ -349,24 +484,13 @@ class BenchmarkRunner:
                     flush=True,
                 )
             pool = ProcessPoolExecutor(max_workers=pool_size, mp_context=mp.get_context("fork"))
-            done: dict[tuple[int, str], dict[int, TrialResult]] = {key: {} for key in keys}
-            finished = 0
             try:
                 futures = [
-                    pool.submit(_exec_pool_task, (p_idx, a_name, chunk))
+                    pool.submit(_exec_pool_task, (p_idx, a_name, range(i, i + 1)))
                     for p_idx, a_name in keys
-                    for chunk in (range(i, i + 1) for i in range(self.n_trials))
+                    for i in range(self.n_trials)
                 ]
-                for fut in as_completed(futures):
-                    p_idx, a_name, indices, trials = fut.result()
-                    part = done[(p_idx, a_name)]
-                    part.update(zip(indices, trials, strict=True))
-                    if len(part) < self.n_trials:
-                        continue
-                    finished += 1
-                    if verbose:
-                        print(f"[{finished}/{total}] Done {a_name} on {problems[p_idx].name}", flush=True)
-                    deliver(p_idx, a_name, [part[i] for i in range(self.n_trials)])
+                self._drain_futures(futures, problems, keys, verbose=verbose, deliver=deliver)
             except BaseException:
                 # A failed task or Ctrl+C must not wait for the rest of the queue: drop it, stop the workers
                 # still running (no stray processes; no pool thread left in this process), and re-raise.
@@ -376,8 +500,9 @@ class BenchmarkRunner:
                 raise
             pool.shutdown(wait=True)
         finally:
-            _POOL_PROBLEMS = list[Problem]()
-            _POOL_SETTINGS = list[_TaskSettings]()
+            _POOL_ALGORITHMS = {}
+            _POOL_PROBLEMS = []
+            _POOL_SETTINGS = []
 
     def _aggregate_all(
         self,
@@ -452,6 +577,9 @@ class BenchmarkRunner:
         if duplicates:
             raise ValueError(f"problem names must be unique, duplicated: {duplicates}")
         termination = self._termination()
+        workers = (os.cpu_count() or 1) if self.n_jobs == -1 else max(1, int(self.n_jobs))
+        effective_mode = _resolve_mode(self.mode, workers)
+        cmenpy_parallel: bool | None = False if effective_mode != "single" else None
         cfg = _TaskSettings(
             epoch=self.epoch,
             pop_size=self.pop_size,
@@ -462,8 +590,8 @@ class BenchmarkRunner:
             population_dtype=self.population_dtype,
             population_stride=self.population_stride,
             epoch_metrics=self.epoch_metrics,
+            parallel=cmenpy_parallel,
         )
-        workers = (os.cpu_count() or 1) if self.n_jobs == -1 else max(1, int(self.n_jobs))
         ref_algo = (self.metric_set.ref_algo or None) if self.metric_set is not None else None
         ref_algo = ref_algo or (self.algorithm_names[0] if self.algorithm_names else "")
         config = {
@@ -479,17 +607,26 @@ class BenchmarkRunner:
             "stop": dict(termination) if termination is not None else {},
             "tol": self.tol,
             "feas_tol": self.feas_tol,
+            "mode": effective_mode,
         }
 
         if problems:
             for algo_name in self.algorithm_names:
-                _warm_up(algo_name, problems[0], self.pop_size, self.epoch_metrics)
+                _warm_up(
+                    self.algorithms[algo_name],
+                    problems[0],
+                    self.pop_size,
+                    self.epoch_metrics,
+                    parallel=cmenpy_parallel,
+                )
 
         writer = (
             PopulationWriter(self.populations_path, config) if self.populations_path is not None else None
         )
         try:
-            trials = self._execute(problems, cfg, workers=workers, verbose=verbose, writer=writer)
+            trials = self._execute(
+                problems, cfg, workers=workers, mode=effective_mode, verbose=verbose, writer=writer
+            )
         except BaseException:
             if writer is not None:
                 writer.discard()

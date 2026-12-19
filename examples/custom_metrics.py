@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 
+import menzoo as mz
 import numba as nb
 import numpy as np
 
@@ -33,16 +34,23 @@ def fit_spread(positions: np.ndarray, fitness: np.ndarray) -> float:  # noqa: AR
     return float(fitness.max() - fitness.min())
 
 
-@cml.benchmark(kind="continuous", ndim=5, seed=42)
-class Bench:
-    algorithms = "PSO", "GWO"
-    problems = cml.search_problems("quick")[:2]
+PSO = mz.get_optimizer("PSO")
+GWO = mz.get_optimizer("GreyWolfOptimizer")
 
-
-result = cml.run(
-    Bench, metrics=MyMetrics, epoch_metrics={"fit_spread": fit_spread}, epoch=30, pop_size=20, n_trials=3
+cf = cml.config(
+    problems=cml.search_problems("quick")[:2],
+    epoch=30,
+    population=20,
+    ndim=5,
+    kind="continuous",
+    trials=3,
+    metrics=MyMetrics,
+    epoch_metrics={"fit_spread": fit_spread},
 )
-frame = result.to_dataframe()  # custom metrics are regular columns
+prof = cml.profile(algorithms={"PSO": PSO, "GWO": GWO}, config=cf, name="Bench", seed=42)
+bench = cml.create(prof)
+results = bench.execute()
+frame = results.to_dataframe()  # custom metrics are regular columns
 print(frame[["mean", "final_gap", "fit_min", "fit_max"]])
 print(frame[["fit_spread_mean", "fit_spread_final"]])  # per-epoch series summarised per cell
 print("IQR column present?", "iqr" in frame.columns and frame["iqr"].notna().any())  # False: excluded

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import h5py
+import menzoo as mz
 import openpyxl
 import pytest
 
@@ -18,6 +19,9 @@ from cmenlab.reporting.csv_exporter import export_benchmark_to_csv
 from cmenlab.reporting.excel_exporter import export_benchmark_report, export_benchmark_to_excel
 from cmenlab.reporting.hdf5_exporter import export_populations_to_hdf5
 
+GWO = mz.get_optimizer("GreyWolfOptimizer")
+GA = mz.get_optimizer("GA")
+
 
 @metrics
 class _NoDefaults:
@@ -26,7 +30,7 @@ class _NoDefaults:
 
 def _run(epoch: int, pop_size: int, *, save_populations: bool = False) -> BenchmarkResult:
     runner = BenchmarkRunner(
-        algorithms=["GWO", "GA"],
+        algorithms={"GWO": GWO, "GA": GA},
         epoch=epoch,
         pop_size=pop_size,
         n_trials=2,
@@ -283,7 +287,7 @@ def test_stop_reasons_column_only_when_recorded(tmp_path: Path) -> None:
 
 
 def test_csv_trials_carry_constraint_violation_per_trial(tmp_path: Path) -> None:
-    runner = BenchmarkRunner(algorithms=["GWO"], epoch=5, pop_size=10, n_trials=2, n_jobs=1)
+    runner = BenchmarkRunner(algorithms={"GWO": GWO}, epoch=5, pop_size=10, n_trials=2, n_jobs=1)
     problem = load_problem_suite("enoppy", ndim=0)[0]
     result = runner.run([problem], verbose=False, suite="enoppy")
     with export_benchmark_to_csv(result, tmp_path)["trial_results"].open(encoding="utf-8") as f:

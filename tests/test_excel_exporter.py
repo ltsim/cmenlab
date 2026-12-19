@@ -3,6 +3,7 @@ import re
 import zipfile
 from pathlib import Path
 
+import menzoo as mz
 import numpy as np
 import openpyxl
 import pytest
@@ -14,6 +15,10 @@ from cmenlab.problems.registry import load_problem_suite
 from cmenlab.reporting.csv_exporter import export_benchmark_to_csv
 from cmenlab.reporting.excel_exporter import export_benchmark_to_excel
 from cmenlab.reporting.sheets.styles import Highlight
+
+GWO = mz.get_optimizer("GreyWolfOptimizer")
+GA = mz.get_optimizer("GA")
+PSO = mz.get_optimizer("PSO")
 
 
 def _assert_csv_exports(res: BenchmarkResult, csv_dir: Path) -> None:
@@ -114,7 +119,7 @@ def _assert_summary_sheet(res: BenchmarkResult, wb: openpyxl.Workbook) -> None:
 def test_excel_highlight_option(
     tmp_path: Path, highlight: Highlight, *, bold: bool | None, filled: bool
 ) -> None:
-    res = BenchmarkRunner(algorithms=["GWO", "GA"], epoch=5, pop_size=10, n_trials=2).run(
+    res = BenchmarkRunner(algorithms={"GWO": GWO, "GA": GA}, epoch=5, pop_size=10, n_trials=2).run(
         load_problem_suite("quick", ndim=3)[:1], verbose=False
     )
     out = export_benchmark_to_excel(res, tmp_path / "h.xlsx", highlight=highlight)
@@ -129,7 +134,7 @@ def test_excel_highlight_option(
 def test_excel_export_all_sheets(tmp_path: Path) -> None:
     probs = load_problem_suite("quick", ndim=3)[:2]
     runner = BenchmarkRunner(
-        algorithms=["GWO", "GA", "PSO"],
+        algorithms={"GWO": GWO, "GA": GA, "PSO": PSO},
         epoch=5,
         pop_size=10,
         n_trials=3,
@@ -286,7 +291,7 @@ def _charts(path: Path) -> list[str]:
 
 def test_excel_charts_selection_and_format(tmp_path: Path) -> None:
     probs = load_problem_suite("quick", ndim=3)[:2]
-    res = BenchmarkRunner(algorithms=["GWO", "GA"], epoch=5, pop_size=10, n_trials=2).run(
+    res = BenchmarkRunner(algorithms={"GWO": GWO, "GA": GA}, epoch=5, pop_size=10, n_trials=2).run(
         probs, verbose=False
     )
 
@@ -324,6 +329,8 @@ def test_convergence_chart_is_logarithmic_only_for_positive_fitness(
         low=[-5.0] * 3,
         up=[5.0] * 3,
     )
-    res = BenchmarkRunner(algorithms=["GWO"], epoch=5, pop_size=10, n_trials=1).run([problem], verbose=False)
+    res = BenchmarkRunner(algorithms={"GWO": GWO}, epoch=5, pop_size=10, n_trials=1).run(
+        [problem], verbose=False
+    )
     out = export_benchmark_to_excel(res, tmp_path / "log.xlsx", charts=("convergence",))
     assert ("logBase" in _charts(out)[0]) is logarithmic

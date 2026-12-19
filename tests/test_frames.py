@@ -1,14 +1,13 @@
+import menzoo as mz
 import pandas as pd
 import pytest
 
 import cmenlab as cml
-from cmenlab.benchmarking.runner import BenchmarkResult
 
-
-@cml.benchmark
-class _Bench:
-    algorithms = "GWO", "GA"
-    problems = cml.search_problems("quick", ndim=5)[:2]
+GWO = mz.get_optimizer("GreyWolfOptimizer")
+GA = mz.get_optimizer("GA")
+_ALGOS = {"GWO": GWO, "GA": GA}
+_PROBS = cml.search_problems("quick", ndim=5)[:2]
 
 
 @cml.metrics
@@ -18,9 +17,11 @@ class _Metrics:
         return 2 * min(t.fitness for t in trials)
 
 
-def _run() -> BenchmarkResult:
-    res = cml.run(_Bench, metrics=_Metrics, epoch=10, pop_size=10, n_trials=3, n_jobs=1)
-    assert isinstance(res, BenchmarkResult)
+def _run() -> cml.BenchmarkResults:
+    cf = cml.config(problems=_PROBS, metrics=_Metrics, epoch=10, population=10, trials=3)
+    prof = cml.profile(_ALGOS, cf, name="_Bench")
+    res = cml.create(prof).execute(njobs=1)
+    assert isinstance(res, cml.BenchmarkResults)
     return res
 
 
@@ -42,6 +43,7 @@ def test_stats_frame_shape_columns_and_custom_metric() -> None:
 def test_ranks_and_trials_frames() -> None:
     res = _run()
     ranks = res.ranks()
+    assert isinstance(ranks, pd.Series)
     assert list(ranks) == sorted(ranks)
     assert dict(ranks) == res.friedman_ranks
     trials = res.trials_dataframe()
@@ -51,7 +53,8 @@ def test_ranks_and_trials_frames() -> None:
 
 
 def test_to_dataframe_profiles_and_convergence() -> None:
-    profiles = cml.run(_Bench, epoch=(5, 8), pop_size=(10, 10), n_trials=2, n_jobs=1)
+    cf = cml.config(problems=_PROBS, epoch=(5, 8), population=(10, 10), trials=2)
+    profiles = cml.create(cml.profile(_ALGOS, cf, name="_Bench")).execute(njobs=1)
     frame = cml.to_dataframe(profiles)
     assert frame.index.names == ["epoch", "pop_size", "problem", "algorithm"]
     assert sorted(set(frame.index.get_level_values("epoch"))) == [5, 8]
@@ -64,6 +67,8 @@ def test_to_dataframe_profiles_and_convergence() -> None:
 
 
 def test_empty_result_gives_empty_frames() -> None:
-    res = cml.BenchmarkRunner(algorithms=["GWO"], epoch=5, pop_size=10, n_trials=1).run([], verbose=False)
+    res = cml.BenchmarkRunner(algorithms={"GWO": GWO}, epoch=5, pop_size=10, n_trials=1).run(
+        [], verbose=False
+    )
     assert res.to_dataframe().empty
     assert isinstance(res.trials_dataframe(), pd.DataFrame)

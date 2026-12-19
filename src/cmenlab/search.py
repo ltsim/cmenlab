@@ -1,13 +1,10 @@
-"""Discovery helpers: find benchmark problems by group/kind and optimizers by family."""
+"""Discovery helpers: find benchmark problems by group/kind."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Literal, overload
 
-import menzoo as mz
-
-from cmenlab.benchmarking.runner import ALGORITHM_REGISTRY
 from cmenlab.problems.base import BenchmarkKind, DimensionError, Problem
 from cmenlab.problems.cec_suite import CEC_EDITIONS, get_cec_edition_suite
 from cmenlab.problems.enoppy_suite import (
@@ -25,10 +22,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 ProblemFilter = Literal["math", "cec", "eng", "tsp"]
-OptimizerFilter = Literal["swarm", "evolutionary", "physics", "math", "bio"]
 
 PROBLEM_FILTERS: tuple[str, ...] = ("math", "cec", "eng", "tsp")
-OPTIMIZER_FILTERS: tuple[str, ...] = ("swarm", "evolutionary", "physics", "math", "bio")
 
 _CONTINUOUS_GROUPS: frozenset[str] = frozenset(
     {
@@ -157,7 +152,7 @@ def _matches_exclude(prob: Problem, excluded: set[str]) -> bool:
 class ProblemQuery:
     """Lazy problem selection returned by ``search_problems`` when ``ndim`` is not given.
 
-    Materializes per dimension inside ``@cml.benchmark(ndim=...)`` via ``resolve(ndim)``.
+    Materializes per dimension inside ``cml.config(..., ndim=...)`` via ``resolve(ndim)``.
     Supports slicing (``query[:5]``) and direct iteration/length for convenience.
     """
 
@@ -260,7 +255,7 @@ def search_problems(  # noqa: PLR0913  # public discovery entry point
             ``"eng-mechanical"``, ``"tsp"``, ``"quick"``. Mixing incompatible domains
             (continuous vs constrained engineering vs combinatorial) raises ``ValueError``.
         filter: Optional legacy category filter (``"math"``, ``"cec"``, ``"eng"``, ``"tsp"``).
-        ndim: When ``None`` (default), returns a lazy ``ProblemQuery`` that ``@cml.benchmark``
+        ndim: When ``None`` (default), returns a lazy ``ProblemQuery`` that ``cml.config(...)``
             resolves per dimension. When given an ``int`` or sequence of ``int``, resolves
             eagerly and returns ``list[Problem]``.
         names: Restrict to explicit problem names within the selected group(s).
@@ -287,7 +282,7 @@ def search_problems(  # noqa: PLR0913  # public discovery entry point
     if len(kinds) > 1:
         raise ValueError(
             f"Cannot mix incompatible benchmark domains {sorted(kinds)} in search_problems{groups!r}. "
-            "Define separate @cml.benchmark classes per domain."
+            "Use separate cml.config(...) calls per domain."
         )
     query_kind = next(iter(kinds), None)
 
@@ -308,40 +303,9 @@ def search_problems(  # noqa: PLR0913  # public discovery entry point
     return resolved
 
 
-def search_optimizer(
-    name: str = "all",
-    *,
-    filter: OptimizerFilter | None = None,  # noqa: A002  # public API name
-) -> list[str]:
-    """Find registered optimizers by name or category."""
-    _check_filter(filter, OPTIMIZER_FILTERS, "optimizer")
-    if name != "all":
-        if name not in ALGORITHM_REGISTRY:
-            raise ValueError(f"Unknown optimizer {name!r}. Registered: {list(ALGORITHM_REGISTRY)}")
-        names = [name]
-    else:
-        names = list(ALGORITHM_REGISTRY)
-    if filter is None:
-        return names
-    return [n for n in names if _optimizer_category(ALGORITHM_REGISTRY[n].model_class) == filter]
-
-
-def _optimizer_category(model_cls: type[Any]) -> str:
-    category = getattr(model_cls, "CATEGORY", None)
-    if isinstance(category, str):
-        return category
-    try:
-        return str(mz.describe_optimizer(model_cls.__name__).taxonomy)
-    except KeyError:
-        return ""
-
-
 __all__ = [
-    "OPTIMIZER_FILTERS",
     "PROBLEM_FILTERS",
-    "OptimizerFilter",
     "ProblemFilter",
     "ProblemQuery",
-    "search_optimizer",
     "search_problems",
 ]

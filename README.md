@@ -13,7 +13,7 @@
 
 ## Description
 
-Benchmarks are declared as Python classes rather than run through a CLI or ad-hoc scripts. Each class isolates a single optimization domain, fixes evaluation budgets and stopping rules, and runs independent trials under controlled seeds so results stay directly comparable across dimensions, populations, and epochs.
+Benchmarks follow a four-step declarative workflow (`config` -> `profile` -> `create` -> `execute`) rather than a CLI or ad-hoc scripts. Each configuration isolates a single optimization domain, fixes evaluation budgets and stopping rules, and runs independent trials under controlled seeds so results stay directly comparable across dimensions, populations, and epochs.
 
 Use `cmenlab` when you need to compare optimizers fairly, run non-parametric hypothesis tests (Wilcoxon, Friedman, Holm-Bonferroni), inspect per-cell quality and diversity metrics, or export an entire study into a consolidated Excel, CSV, or HDF5 report.
 
@@ -47,25 +47,32 @@ uv sync --all-groups
 
 ```python
 import cmenlab as cml
+import menzoo as mz
 
+GWO = mz.get_optimizer("GreyWolfOptimizer")
+PSO = mz.get_optimizer("PSO")
 
-@cml.benchmark(kind="continuous", ndim=(2, 5, 10), seed=42, strict_dims=False)
-class Demo:
-    algorithms = "PSO", "GWO"
-    problems = cml.search_problems("math")[:3]
+cf = cml.config(
+    problems=cml.search_problems("math")[:3],
+    epoch=(20, 50),
+    population=(50, 20),
+    ndim=(2, 5, 10),
+    kind="continuous",
+    trials=2,
+    strict_dims=False,
+)
 
-
-results = cml.run(Demo, epoch=(20, 50), pop_size=(50, 20), n_trials=2)
-
-for result in results:
-    print(result.config.get("ndim"), result.config["epoch"], result.config["pop_size"], result.friedman_ranks)
+prof = cml.profile(algorithms=(GWO, PSO), config=cf, name="Demo", seed=42)
+bench = cml.create(prof)
+results = bench.execute(njobs=-1, mode="auto", path="results/demo.h5")
+print(results.to_dataframe())
 ```
 
-`results` holds one `BenchmarkResult` per `(ndim, epoch, pop_size)` slice. Pass the list to `export_benchmark_to_excel`, `export_benchmark_to_csv`, `export_benchmark_report`, or `export_populations_to_hdf5` to write all slices into one output.
+`results` is a `BenchmarkResults` container holding every `(ndim, epoch, population)` slice and persisted to `results/demo.h5`. Reload it later with `cml.load_benchmark_from_hdf5("results/demo.h5")` or export directly via `results.to_excel(...)`, `results.to_csv(...)`, `results.to_report(...)`, or `results.to_dataframe()`.
 
 ## Documentation
 
-Full documentation is available at <https://ltsim.github.io/cmenlab/>. It covers declaring benchmarks with `@cml.benchmark`, configuring budgets and stopping rules, exploring the problem suites (`opfunu`, CEC2005–2022, RWCO 2020, and `tsp-core`), evaluation metrics and statistical tests, and exporting consolidated results to Excel, CSV, or HDF5.
+Full documentation is available at <https://ltsim.github.io/cmenlab/>. It covers configuring benchmarks with `cml.config()`, `cml.profile()`, `cml.create()`, and `Benchmark.execute()`, parallel execution modes (GIL and free-threading), problem suites (`opfunu`, CEC2005–2022, RWCO 2020, and `tsp-core`), evaluation metrics and statistical tests, and the HDF5-first reporting workflow to pandas, Excel, and CSV.
 
 To preview the Sphinx docs locally with live reload (after `uv sync --all-groups`):
 

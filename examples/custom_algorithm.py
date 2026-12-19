@@ -1,6 +1,7 @@
-"""Write your own optimizer (a cmenpy template with a numba kernel), register it and compare it."""
+"""Write your own optimizer (a cmenpy template with a numba kernel) and pass it straight to profile()."""
 
 import cmenpy as cm
+import menzoo as mz
 import numpy as np
 from cmenpy.context import Context
 
@@ -23,8 +24,6 @@ class Kernels:
 class GaussianSearch(Kernels):
     """Gaussian noise around the best solution, shrinking over the run; greedy selection."""
 
-    CATEGORY = "swarm"  # used by cml.search_optimizer(filter=...)
-
     sigma: cm.Argument[float, (1e-9, 10.0), 0.1]  # ty: ignore[invalid-type-form]
 
     def initialize(self, ctx: Context) -> None:
@@ -44,13 +43,22 @@ class GaussianSearch(Kernels):
         pop.assign[improved] << children.access[improved]  # ty: ignore[invalid-argument-type]
 
 
-cml.ALGORITHM_REGISTRY["GaussianSearch"] = GaussianSearch
+GWO = mz.get_optimizer("GreyWolfOptimizer")
 
-
-@cml.benchmark(kind="continuous", ndim=10, seed=42)
-class Compare:
-    algorithms = "GaussianSearch", "GWO"  # registered names are valid algorithm names
-    problems = cml.search_problems("quick")[:1]
-
-
-print(cml.run(Compare, epoch=50, pop_size=20, n_trials=3).to_dataframe()[["mean", "std", "friedman_rank"]])
+cf = cml.config(
+    problems=cml.search_problems("quick")[:1],
+    epoch=50,
+    population=20,
+    ndim=10,
+    kind="continuous",
+    trials=3,
+)
+prof = cml.profile(
+    algorithms=(GaussianSearch, GWO),  # or {"GaussianSearch": GaussianSearch, "GWO": GWO}
+    config=cf,
+    name="Compare",
+    seed=42,
+)
+bench = cml.create(prof)
+results = bench.execute()
+print(results.to_dataframe()[["mean", "std", "friedman_rank"]])

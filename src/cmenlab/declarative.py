@@ -1,33 +1,36 @@
-"""Declarative API: `@benchmark(...)` declares a typed benchmark class, `run` executes it.
+"""Declarative benchmark API: ``config()`` -> ``profile()`` -> ``create()`` -> ``execute()``.
 
 Examples::
 
     import cmenlab as cml
 
-    @cml.benchmark(kind="continuous", ndim=(2, 5, 10), seed=42)
-    class MathBenchmark:
-        algorithms = "PSO", "GWO"
-        problems = cml.search_problems("math", "cec2019")
-
-    @cml.benchmark(kind="constrained", seed=42)
-    class MechanicalBenchmark:
-        algorithms = "PSO", "GWO"
-        problems = cml.search_problems("eng-mechanical")
-
-    @cml.benchmark(kind="combinatorial", seed=42)
-    class TspBenchmark:
-        algorithms = "PSO", "GWO"
-        problems = cml.search_problems("tsp")
-
-    results = cml.run(MathBenchmark, epoch=(20, 50), pop_size=(50, 20), n_trials=2)
+    cf = cml.config(
+        epoch=(20, 50),
+        population=(50, 20),
+        ndim=(2, 5, 10),
+        problems=cml.search_problems("math", "cec2019"),
+        kind="continuous",
+        trials=2,
+    )
+    prof = cml.profile(algorithms={"PSO": PSO, "GWO": GWO}, config=cf, name="MathBenchmark", seed=42)
+    bench = cml.create(prof)
+    results = bench.execute(njobs=-1, path="results/math.h5")
+    df = results.to_dataframe()
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypedDict, TypeVar, Unpack, cast, overload
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast, overload
 
-from cmenlab.benchmarking.runner import ALGORITHM_REGISTRY, BenchmarkResult, BenchmarkRunner
+from cmenlab.benchmarking.runner import (
+    BenchmarkResult,
+    BenchmarkRunner,
+    ExecutionMode,
+    normalize_algorithms,
+)
 from cmenlab.benchmarking.stop import Stop
 from cmenlab.measures.registry import MetricSet
 from cmenlab.measures.registry import metrics as metrics_decorator
@@ -36,34 +39,166 @@ from cmenlab.problems.base import BENCHMARK_KINDS, BenchmarkKind, DimensionError
 from cmenlab.search import ProblemQuery
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
-    from pathlib import Path
+    import numpy as np
+    import pandas as pd
 
+    from cmenlab.benchmarking.metrics import FriedmanTestResult, ProblemAlgorithmStats, WilcoxonComparison
     from cmenlab.benchmarking.trial import EpochMetrics
-
-_MARK = "__cmenlab_benchmark__"
-_SPEC_ATTR = "__cmenlab_spec__"
-
-_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
-class BenchmarkSpec:
-    """Validated declaration read from a `@benchmark` class or instance."""
+class BenchmarkResults(Sequence[BenchmarkResult]):
+    """Immutable sequence of one or more ``BenchmarkResult`` profiles with unified views and exports."""
 
-    name: str
-    algorithms: tuple[str, ...]
+    profiles: tuple[BenchmarkResult, ...]
+    path: Path | None = None
+
+    def __len__(self) -> int:  # ty: ignore[missing-override-decorator]
+        return len(self.profiles)
+
+    def __iter__(self) -> Iterator[BenchmarkResult]:  # ty: ignore[missing-override-decorator]
+        return iter(self.profiles)
+
+    @overload
+    def __getitem__(self, index: int) -> BenchmarkResult: ...
+    @overload
+    def __getitem__(self, index: slice) -> tuple[BenchmarkResult, ...]: ...
+    def __getitem__(  # ty: ignore[missing-override-decorator]
+        self, index: int | slice
+    ) -> BenchmarkResult | tuple[BenchmarkResult, ...]:
+        return self.profiles[index]
+
+    def _single(self) -> BenchmarkResult:
+        if len(self.profiles) != 1:
+            raise ValueError("Multiple profiles present; index results[i] or use .to_dataframe()")
+        return self.profiles[0]
+
+    @property
+    def stats(self) -> dict[str, dict[str, ProblemAlgorithmStats]]:
+        return self._single().stats
+
+    @property
+    def wilcoxon_results(self) -> dict[str, dict[str, WilcoxonComparison]]:
+        return self._single().wilcoxon_results
+
+    @property
+    def friedman_ranks(self) -> dict[str, float]:
+        return self._single().friedman_ranks
+
+    @property
+    def friedman_test(self) -> FriedmanTestResult | None:
+        return self._single().friedman_test
+
+    @property
+    def config(self) -> dict[str, object]:
+        return self._single().config
+
+    @property
+    def population_traces(self) -> dict[str, dict[str, list[dict[str, object]]]]:
+        return self._single().population_traces
+
+    def to_dataframe(self) -> pd.DataFrame:
+        from cmenlab.frames import to_dataframe  # noqa: PLC0415
+
+        return to_dataframe(self.profiles)
+
+    def trials_dataframe(self) -> pd.DataFrame:
+        from cmenlab.frames import trials_frame  # noqa: PLC0415
+
+        return trials_frame(self.profiles)
+
+    def convergence(self) -> pd.DataFrame:
+        from cmenlab.frames import convergence_frame  # noqa: PLC0415
+
+        return convergence_frame(self.profiles)
+
+    def ecdf(
+        self,
+        *,
+        targets: Sequence[float] | np.ndarray | None = None,
+        nfe_grid: Sequence[float] | np.ndarray | None = None,
+        by_problem: bool = False,
+    ) -> pd.DataFrame:
+        from cmenlab.frames import ecdf_frame  # noqa: PLC0415
+
+        return ecdf_frame(self.profiles, targets=targets, nfe_grid=nfe_grid, by_problem=by_problem)
+
+    def ranks(self) -> pd.Series[float] | pd.DataFrame:
+        import pandas as pd  # noqa: PLC0415
+
+        from cmenlab.frames import ranks_series  # noqa: PLC0415
+        from cmenlab.reporting._profiles import labelled  # noqa: PLC0415
+
+        if len(self.profiles) == 1:
+            return ranks_series(self.profiles[0])
+        return pd.DataFrame(
+            {
+                label: pd.Series(res.friedman_ranks, dtype=float)
+                for label, res in labelled(list(self.profiles))
+            }
+        )
+
+    def to_excel(self, output_path: str | Path, **kwargs: Any) -> Path:  # noqa: ANN401
+        from cmenlab.reporting.excel_exporter import export_benchmark_to_excel  # noqa: PLC0415
+
+        return export_benchmark_to_excel(self.profiles, output_path, **kwargs)
+
+    def to_report(self, output_dir: str | Path, **kwargs: Any) -> dict[str, Path]:  # noqa: ANN401
+        from cmenlab.reporting.excel_exporter import export_benchmark_report  # noqa: PLC0415
+
+        return export_benchmark_report(self.profiles, output_dir, **kwargs)
+
+    def to_csv(self, output_dir: str | Path = "benchmark_csv") -> dict[str, Path]:
+        from cmenlab.reporting.csv_exporter import export_benchmark_to_csv  # noqa: PLC0415
+
+        return export_benchmark_to_csv(self.profiles, output_dir)
+
+    def to_hdf5(
+        self,
+        output_path: str | Path,
+        *,
+        include_populations: bool = False,
+        compression: str = "lzf",
+    ) -> Path:
+        from cmenlab.reporting.hdf5_exporter import export_benchmark_to_hdf5  # noqa: PLC0415
+
+        return export_benchmark_to_hdf5(
+            self.profiles,
+            output_path,
+            include_populations=include_populations,
+            compression=compression,
+        )
+
+
+@dataclass(frozen=True)
+class BenchmarkConfig:
+    """Validated immutable experimental protocol (problems, budgets, stopping rules, and metrics)."""
+
     problems: tuple[Problem, ...]
-    stop: Stop | None
-    kind: BenchmarkKind = "continuous"
+    kind: BenchmarkKind
+    profiles: tuple[tuple[int, int], ...]
+    trials: int = 10
     ndims: tuple[int, ...] | None = None
-    seed: int = 42
     problems_by_dim: tuple[tuple[int | None, tuple[Problem, ...]], ...] = ()
     multi_dim: bool = False
+    stop: Stop | None = None
+    metric_set: MetricSet | None = None
+    epoch_metrics: EpochMetrics | None = None
+    exact_nfe: bool = True
+
+
+@dataclass(frozen=True)
+class BenchmarkProfile:
+    """Validated immutable association of algorithms, name, and seed with a ``BenchmarkConfig``."""
+
+    name: str
+    algorithms: tuple[tuple[str, Any], ...]
+    config: BenchmarkConfig
+    seed: int = 42
 
 
 def _is_seq(value: object) -> bool:
-    return isinstance(value, (tuple, list))
+    return isinstance(value, Sequence) and not isinstance(value, str | bytes)
 
 
 def _positive_int(name: str, value: object) -> int:
@@ -81,7 +216,7 @@ def _check_ndims(ndim: int | Sequence[int] | None) -> tuple[tuple[int, ...] | No
         if ndim <= 0:
             raise DimensionError(f"ndim must be a positive int, got {ndim!r}")
         return (ndim,), False
-    if not isinstance(ndim, (tuple, list)):
+    if not _is_seq(ndim):
         raise DimensionError(f"ndim must be an int or sequence of ints, got {type(ndim).__name__}")
     if not ndim:
         raise DimensionError("ndim sequence must not be empty")
@@ -110,25 +245,6 @@ def _check_kind(kind: object) -> BenchmarkKind | None:
     return cast("BenchmarkKind", kind)
 
 
-def _check_algorithms(name: str, raw_algos: object) -> list[str]:
-    """Validate ``algorithms``: a non-empty tuple/list of distinct registry names."""
-    if isinstance(raw_algos, str) or not isinstance(raw_algos, (tuple, list)):
-        raise TypeError(
-            f"{name}.algorithms must be a tuple or list of registry names, e.g. algorithms = 'PSO', 'GWO'"
-        )
-    if not raw_algos:
-        raise ValueError(f"{name}.algorithms is empty; valid names: {list(ALGORITHM_REGISTRY)}")
-    unknown = [a for a in raw_algos if a not in ALGORITHM_REGISTRY]
-    if unknown:
-        raise ValueError(
-            f"{name}.algorithms has unknown names {unknown}; valid names: {list(ALGORITHM_REGISTRY)}"
-        )
-    dup_algos = sorted({a for a in raw_algos if raw_algos.count(a) > 1})
-    if dup_algos:
-        raise ValueError(f"{name}.algorithms has duplicate names {dup_algos}; each algorithm may appear once")
-    return [str(a) for a in raw_algos]
-
-
 def _validate_problems_kind(
     name: str,
     problems: tuple[Problem, ...],
@@ -145,7 +261,7 @@ def _validate_problems_kind(
         return declared_kind
     if len(inferred) > 1:
         raise ValueError(
-            f"{name}: cannot mix different benchmark kinds {sorted(inferred)} in one @benchmark. "
+            f"{name}: cannot mix different benchmark kinds {sorted(inferred)} in one BenchmarkConfig. "
             "Separate continuous, constrained, and combinatorial problems into distinct benchmarks."
         )
     return next(iter(inferred))
@@ -161,14 +277,12 @@ def _resolve_query_problems(
 ) -> tuple[BenchmarkKind, tuple[tuple[int | None, tuple[Problem, ...]], ...]]:
     if declared_kind is not None and query.kind is not None and query.kind != declared_kind:
         raise ValueError(
-            f"{name}: benchmark declared kind={declared_kind!r}, "
-            f"but problems query has kind={query.kind!r}"
+            f"{name}: benchmark declared kind={declared_kind!r}, but problems query has kind={query.kind!r}"
         )
     effective_kind = declared_kind or query.kind
     if ndims is not None and effective_kind is not None and effective_kind != "continuous":
         raise DimensionError(
-            f"{name}: kind={effective_kind!r} benchmarks have fixed dimensions "
-            f"and do not accept ndim={ndims}"
+            f"{name}: kind={effective_kind!r} benchmarks have fixed dimensions and do not accept ndim={ndims}"
         )
     if ndims is None:
         resolved = tuple(query.resolve(None, strict_dims=strict_dims))
@@ -197,14 +311,16 @@ def _resolve_problems(
     if isinstance(raw_problems, ProblemQuery):
         return _resolve_query_problems(name, raw_problems, ndims, declared_kind, strict_dims=strict_dims)
 
-    if not isinstance(raw_problems, (tuple, list)):
+    if not _is_seq(raw_problems):
         raise TypeError(
-            f"{name}.problems must be a ProblemQuery or list of Problem, got {type(raw_problems).__name__}"
+            f"{name}.problems must be a ProblemQuery or sequence of Problem, "
+            f"got {type(raw_problems).__name__}"
         )
-    if not raw_problems:
+    raw_seq = cast("Sequence[object]", raw_problems)
+    if not raw_seq:
         raise ValueError(f"{name}.problems is empty; provide at least one Problem")
     try:
-        converted = tuple(problem(p) for p in raw_problems)
+        converted = tuple(problem(p) for p in raw_seq)
     except TypeError as exc:
         raise TypeError(
             f"{name}.problems must contain Problem or opfunu/enoppy/tsplib objects: {exc}"
@@ -232,110 +348,93 @@ def _resolve_problems(
     return final_kind, tuple(by_dim_eager)
 
 
-def _read_spec(
-    bench: object,
+def config(  # noqa: PLR0913
     *,
-    kind: BenchmarkKind | None = None,
+    problems: ProblemQuery | Sequence[object],
+    epoch: int | Sequence[int] = 500,
+    population: int | Sequence[int] = 50,
     ndim: int | Sequence[int] | None = None,
-    seed: int = 42,
+    kind: BenchmarkKind | None = None,
+    trials: int = 10,
+    stop: Stop | Mapping[str, Any] | None = None,
+    metrics: object = None,
+    epoch_metrics: EpochMetrics | None = None,
+    exact_nfe: bool = True,
     strict_dims: bool = True,
-) -> BenchmarkSpec:
-    """Validate the declarative attributes of a benchmark class, instance, or ``BenchmarkSpec``."""
-    if isinstance(bench, BenchmarkSpec):
-        return bench
-    existing = getattr(bench, _SPEC_ATTR, None)
-    if isinstance(existing, BenchmarkSpec) and kind is None and ndim is None and seed == 42 and strict_dims:
-        return existing
-
-    name = getattr(bench, "name", None)
-    if name is None:
-        name = bench.__name__ if isinstance(bench, type) else type(bench).__name__
-    if not isinstance(name, str) or not name:
-        raise ValueError(f"benchmark name must be a non-empty str, got {name!r}")
-
+) -> BenchmarkConfig:
+    """Validate and freeze problems, budgets, stopping rules, and metrics into a ``BenchmarkConfig``."""
     checked_kind = _check_kind(kind)
     ndims, multi_dim = _check_ndims(ndim)
-    checked_seed = _check_seed(seed)
-    raw_algos = _check_algorithms(name, getattr(bench, "algorithms", None))
     final_kind, by_dim = _resolve_problems(
-        name,
-        getattr(bench, "problems", None),
+        "config",
+        problems,
         ndims,
         checked_kind,
         strict_dims=strict_dims,
     )
-    stop = Stop.coerce(getattr(bench, "stop", None))
+    checked_profiles = _profiles(epoch, population)
+    checked_trials = _positive_int("trials", trials)
+    checked_stop = Stop.coerce(stop)
+    metric_set = _instantiate_metrics(metrics)
     flat_problems = tuple(p for _, group in by_dim for p in group)
-    return BenchmarkSpec(
-        name=name,
-        algorithms=tuple(raw_algos),
+    return BenchmarkConfig(
         problems=flat_problems,
-        stop=stop,
         kind=final_kind,
+        profiles=checked_profiles,
+        trials=checked_trials,
         ndims=ndims,
-        seed=checked_seed,
         problems_by_dim=by_dim,
         multi_dim=multi_dim,
+        stop=checked_stop,
+        metric_set=metric_set,
+        epoch_metrics=epoch_metrics,
+        exact_nfe=exact_nfe,
     )
 
 
-@overload
-def benchmark(bench: _T) -> _T: ...
-@overload
-def benchmark(
-    bench: None = None,
+def profile(
+    algorithms: Mapping[str, Any] | Sequence[Any],
+    config: BenchmarkConfig,
     *,
-    kind: BenchmarkKind | None = None,
-    ndim: int | Sequence[int] | None = None,
+    name: str = "Benchmark",
     seed: int = 42,
-    strict_dims: bool = True,
-) -> Callable[[_T], _T]: ...
-def benchmark(
-    bench: _T | None = None,
-    *,
-    kind: BenchmarkKind | None = None,
-    ndim: int | Sequence[int] | None = None,
-    seed: int = 42,
-    strict_dims: bool = True,
-) -> _T | Callable[[_T], _T]:
-    """Validate and mark a class (or instance) as a benchmark.
-
-    Works both bare (``@cml.benchmark``) and parameterized
-    (``@cml.benchmark(kind="continuous", ndim=(2, 5, 10), seed=42)``).
-    """
-
-    def _decorate(target: _T) -> _T:
-        spec = _read_spec(target, kind=kind, ndim=ndim, seed=seed, strict_dims=strict_dims)
-        setattr(target, _MARK, True)
-        setattr(target, _SPEC_ATTR, spec)
-        return target
-
-    if bench is not None:
-        return _decorate(bench)
-    return _decorate
+) -> BenchmarkProfile:
+    """Validate and freeze algorithms and seed against a reusable ``BenchmarkConfig``."""
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"benchmark name must be a non-empty str, got {name!r}")
+    if not isinstance(config, BenchmarkConfig):
+        raise TypeError(f"config must be a BenchmarkConfig, got {type(config).__name__}")
+    checked_seed = _check_seed(seed)
+    algo_map = normalize_algorithms(algorithms)
+    return BenchmarkProfile(
+        name=name,
+        algorithms=tuple(algo_map.items()),
+        config=config,
+        seed=checked_seed,
+    )
 
 
-def _profiles(epoch: object, pop_size: object) -> list[tuple[int, int]]:
-    """Pair ``epoch`` and ``pop_size`` into budget profiles (zip; scalars broadcast over sequences)."""
-    if not _is_seq(epoch) and not _is_seq(pop_size):
-        return [(_positive_int("epoch", epoch), _positive_int("pop_size", pop_size))]
+def _profiles(epoch: object, population: object) -> tuple[tuple[int, int], ...]:
+    """Pair ``epoch`` and ``population`` into budget profiles (zip; scalars broadcast over sequences)."""
+    if not _is_seq(epoch) and not _is_seq(population):
+        return ((_positive_int("epoch", epoch), _positive_int("population", population)),)
     epochs = list(cast("Sequence[object]", epoch)) if _is_seq(epoch) else None
-    pops = list(cast("Sequence[object]", pop_size)) if _is_seq(pop_size) else None
+    pops = list(cast("Sequence[object]", population)) if _is_seq(population) else None
     if epochs is not None and pops is not None and len(epochs) != len(pops):
         raise ValueError(
-            f"epoch and pop_size sequences must have equal length, got {len(epochs)} and {len(pops)}"
+            f"epoch and population sequences must have equal length, got {len(epochs)} and {len(pops)}"
         )
     if (epochs is None or len(epochs) == 0) and (pops is None or len(pops) == 0):
-        raise ValueError("epoch and pop_size sequences must not be empty")
+        raise ValueError("epoch and population sequences must not be empty")
     length = len(epochs) if epochs is not None else len(pops or [])
     epochs = epochs if epochs is not None else [epoch] * length
-    pops = pops if pops is not None else [pop_size] * length
-    profiles = [
-        (_positive_int("epoch", e), _positive_int("pop_size", p)) for e, p in zip(epochs, pops, strict=True)
-    ]
+    pops = pops if pops is not None else [population] * length
+    profiles = tuple(
+        (_positive_int("epoch", e), _positive_int("population", p)) for e, p in zip(epochs, pops, strict=True)
+    )
     if len(set(profiles)) != len(profiles):
         dups = sorted({pr for pr in profiles if profiles.count(pr) > 1})
-        raise ValueError(f"duplicate (epoch, pop_size) profiles {dups}; each budget may appear once")
+        raise ValueError(f"duplicate (epoch, population) profiles {dups}; each budget may appear once")
     return profiles
 
 
@@ -349,99 +448,114 @@ def _instantiate_metrics(metrics: object) -> MetricSet | None:
     raise TypeError(f"metrics must be a @metrics class or instance, got {type(metrics).__name__}")
 
 
-class RunOptions(TypedDict, total=False):
-    """Keyword options of `run` other than the budget; see `run` for their meaning."""
+@dataclass(frozen=True)
+class Benchmark:
+    """Validated immutable benchmark plan ready to run via ``execute()``."""
 
-    metrics: object
-    epoch_metrics: EpochMetrics | None
-    n_trials: int
-    n_jobs: int
-    seed_base: int | None
-    stop: Stop | Mapping[str, Any] | None
-    populations: str | Path | None
-    population_dtype: str
-    population_stride: int
-    verbose: bool
-    suite: str | None
+    profile: BenchmarkProfile
+    save_populations: bool = False
+    population_dtype: str = "float32"
+    population_stride: int = 1
+
+    def execute(
+        self,
+        *,
+        njobs: int = -1,
+        mode: ExecutionMode = "auto",
+        path: str | Path | None = None,
+        verbose: bool = False,
+    ) -> BenchmarkResults:
+        """Execute every ``(ndim, epoch, population)`` slice and optionally persist to HDF5."""
+        cfg = self.profile.config
+        algo_map = dict(self.profile.algorithms)
+        dim_slices = cfg.problems_by_dim or ((None, cfg.problems),)
+
+        # Build every runner first so an invalid mode or config fails before any slice runs.
+        plan: list[tuple[int | None, list[Problem], BenchmarkRunner]] = []
+        for dim, probs in dim_slices:
+            for ep, pop in cfg.profiles:
+                runner = BenchmarkRunner(
+                    algorithms=algo_map,
+                    epoch=ep,
+                    pop_size=pop,
+                    n_trials=cfg.trials,
+                    n_jobs=njobs,
+                    seed_base=self.profile.seed,
+                    mode=mode,
+                    exact_nfe=cfg.exact_nfe,
+                    save_populations=self.save_populations,
+                    population_dtype=self.population_dtype,
+                    population_stride=self.population_stride,
+                    stop=cfg.stop,
+                    metric_set=cfg.metric_set,
+                    epoch_metrics=cfg.epoch_metrics,
+                )
+                plan.append((dim, list(probs), runner))
+
+        results: list[BenchmarkResult] = []
+        for dim, probs, runner in plan:
+            res = runner.run(probs, verbose=verbose, suite=self.profile.name)
+            res.config["kind"] = cfg.kind
+            if dim is not None:
+                res.config["ndim"] = dim
+            results.append(res)
+
+        if path is not None:
+            from cmenlab.reporting.hdf5_exporter import export_benchmark_to_hdf5  # noqa: PLC0415
+
+            out = Path(path)
+            if out.is_dir() or str(path).endswith("/"):
+                out = out / f"{self.profile.name}.h5"
+            export_benchmark_to_hdf5(results, out, include_populations=self.save_populations)
+            for res in results:
+                res.population_traces.clear()
+            return BenchmarkResults(tuple(results), path=out)
+
+        return BenchmarkResults(tuple(results), path=None)
 
 
-@overload
-def run(  # ty: ignore[inconsistent-overload-implementation]
-    bench: object, *, epoch: int = 500, pop_size: int = 50, **options: Unpack[RunOptions]
-) -> BenchmarkResult: ...
-@overload
-def run(  # ty: ignore[inconsistent-overload-implementation]
-    bench: object, *, epoch: Sequence[int], pop_size: int | Sequence[int] = 50, **options: Unpack[RunOptions]
-) -> list[BenchmarkResult]: ...
-@overload
-def run(  # ty: ignore[inconsistent-overload-implementation]
-    bench: object, *, epoch: int = 500, pop_size: Sequence[int], **options: Unpack[RunOptions]
-) -> list[BenchmarkResult]: ...
-def run(  # noqa: PLR0913  # public entry point; every option is keyword-only
-    bench: object,
+def create(
+    bench_profile: BenchmarkProfile,
     *,
-    metrics: object = None,
-    epoch_metrics: EpochMetrics | None = None,
-    epoch: int | Sequence[int] = 500,
-    pop_size: int | Sequence[int] = 50,
-    n_trials: int = 10,
-    n_jobs: int = -1,
-    seed_base: int | None = None,
-    stop: Stop | Mapping[str, Any] | None = None,
-    populations: str | Path | None = None,
+    save_populations: bool = False,
     population_dtype: str = "float32",
     population_stride: int = 1,
-    verbose: bool = False,
-    suite: str | None = None,
-) -> BenchmarkResult | list[BenchmarkResult]:
-    """Execute a `@benchmark` declaration once per ``(ndim, epoch, pop_size)`` slice."""
-    spec = _read_spec(bench)
-    stop_rules = Stop.coerce(stop) if stop is not None else spec.stop
-    metric_set = _instantiate_metrics(metrics)
-    n_trials = _positive_int("n_trials", n_trials)
-    profiles = _profiles(epoch, pop_size)
-    multi = spec.multi_dim or _is_seq(epoch) or _is_seq(pop_size)
-    label = suite if suite is not None else spec.name
-    effective_seed = spec.seed if seed_base is None else _check_seed(seed_base)
-    dim_slices = spec.problems_by_dim or ((None, spec.problems),)
+) -> Benchmark:
+    """Validate execution settings for a ``BenchmarkProfile`` and return a reusable ``Benchmark``."""
+    if not isinstance(bench_profile, BenchmarkProfile):
+        raise TypeError(f"bench_profile must be a BenchmarkProfile, got {type(bench_profile).__name__}")
+    cfg = bench_profile.config
+    algo_map = dict(bench_profile.algorithms)
+    for ep, pop in cfg.profiles:
+        BenchmarkRunner(
+            algorithms=algo_map,
+            epoch=ep,
+            pop_size=pop,
+            n_trials=cfg.trials,
+            seed_base=bench_profile.seed,
+            exact_nfe=cfg.exact_nfe,
+            save_populations=save_populations,
+            population_dtype=population_dtype,
+            population_stride=population_stride,
+            stop=cfg.stop,
+            metric_set=cfg.metric_set,
+            epoch_metrics=cfg.epoch_metrics,
+        )
 
-    # Build every runner first so an invalid later profile fails before any earlier profile runs.
-    plan: list[tuple[int | None, list[Problem], BenchmarkRunner]] = []
-    for dim, probs in dim_slices:
-        for ep, pop in profiles:
-            runner = BenchmarkRunner(
-                algorithms=list(spec.algorithms),
-                epoch=ep,
-                pop_size=pop,
-                n_trials=n_trials,
-                n_jobs=n_jobs,
-                seed_base=effective_seed,
-                stop=stop_rules,
-                populations_path=populations if (populations is not None and not multi) else None,
-                population_dtype=population_dtype,
-                population_stride=population_stride,
-                metric_set=metric_set,
-                epoch_metrics=epoch_metrics,
-                save_populations=populations is not None and multi,
-            )
-            plan.append((dim, list(probs), runner))
-
-    results: list[BenchmarkResult] = []
-    for dim, probs, runner in plan:
-        res = runner.run(probs, verbose=verbose, suite=label)
-        res.config["kind"] = spec.kind
-        if dim is not None:
-            res.config["ndim"] = dim
-        results.append(res)
-
-    if populations is not None and multi:
-        from cmenlab.reporting.hdf5_exporter import export_populations_to_hdf5  # noqa: PLC0415
-
-        export_populations_to_hdf5(results, populations)
-        for res in results:
-            res.population_traces.clear()
-
-    return results if multi else results[0]
+    return Benchmark(
+        profile=bench_profile,
+        save_populations=save_populations,
+        population_dtype=population_dtype,
+        population_stride=population_stride,
+    )
 
 
-__all__ = ["BenchmarkSpec", "benchmark", "run"]
+__all__ = [
+    "Benchmark",
+    "BenchmarkConfig",
+    "BenchmarkProfile",
+    "BenchmarkResults",
+    "config",
+    "create",
+    "profile",
+]
