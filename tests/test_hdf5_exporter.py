@@ -208,20 +208,15 @@ def test_export_rejects_streamed_result(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("save_populations", [False, True])
 def test_hdf5_round_trip_and_direct_exports(tmp_path: Path, *, save_populations: bool) -> None:
-    prof = cml.profile(
-        algorithms={"GWO": GWO, "PSO": PSO},
+    cf = cml.config(
         problems=cml.search_problems("quick", ndim=3)[:1],
-        name="H5RoundTrip",
-    )
-    h5_path = tmp_path / f"exp_{int(save_populations)}.h5"
-    res = cml.create(
-        prof,
         epoch=(4, 6),
         population=(10, 8),
         trials=2,
-        seed=42,
-        save_populations=save_populations,
-    ).execute(njobs=1, path=h5_path)
+    )
+    prof = cml.profile(algorithms={"GWO": GWO, "PSO": PSO}, config=cf, name="H5RoundTrip", seed=42)
+    h5_path = tmp_path / f"exp_{int(save_populations)}.h5"
+    res = cml.create(prof, save_populations=save_populations).execute(njobs=1, path=h5_path)
 
     assert res.path == h5_path
     assert h5_path.exists()

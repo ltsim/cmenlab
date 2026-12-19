@@ -6,11 +6,8 @@ import cmenlab as cml
 
 GWO = mz.get_optimizer("GreyWolfOptimizer")
 GA = mz.get_optimizer("GA")
-_PROF = cml.profile(
-    algorithms={"GWO": GWO, "GA": GA},
-    problems=cml.search_problems("quick", ndim=5)[:2],
-    name="_Bench",
-)
+_ALGOS = {"GWO": GWO, "GA": GA}
+_PROBS = cml.search_problems("quick", ndim=5)[:2]
 
 
 @cml.metrics
@@ -21,7 +18,9 @@ class _Metrics:
 
 
 def _run() -> cml.BenchmarkResults:
-    res = cml.create(_PROF, metrics=_Metrics, epoch=10, population=10, trials=3).execute(njobs=1)
+    cf = cml.config(problems=_PROBS, metrics=_Metrics, epoch=10, population=10, trials=3)
+    prof = cml.profile(_ALGOS, cf, name="_Bench")
+    res = cml.create(prof).execute(njobs=1)
     assert isinstance(res, cml.BenchmarkResults)
     return res
 
@@ -54,7 +53,8 @@ def test_ranks_and_trials_frames() -> None:
 
 
 def test_to_dataframe_profiles_and_convergence() -> None:
-    profiles = cml.create(_PROF, epoch=(5, 8), population=(10, 10), trials=2).execute(njobs=1)
+    cf = cml.config(problems=_PROBS, epoch=(5, 8), population=(10, 10), trials=2)
+    profiles = cml.create(cml.profile(_ALGOS, cf, name="_Bench")).execute(njobs=1)
     frame = cml.to_dataframe(profiles)
     assert frame.index.names == ["epoch", "pop_size", "problem", "algorithm"]
     assert sorted(set(frame.index.get_level_values("epoch"))) == [5, 8]

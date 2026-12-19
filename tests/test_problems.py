@@ -281,12 +281,9 @@ def test_problem_accepts_raw_opfunu_and_enoppy_objects() -> None:
 
 
 def test_benchmark_declaration_accepts_raw_objects() -> None:
-    prof = cml.profile(
-        algorithms={"PSO": mz.get_optimizer("PSO")},
-        problems=(ob.Ackley01(ndim=3),),
-        name="Raw",
-    )
-    res = cml.create(prof, epoch=5, population=10, trials=1).execute(njobs=1)
+    cf = cml.config(problems=(ob.Ackley01(ndim=3),), epoch=5, population=10, trials=1)
+    prof = cml.profile(algorithms={"PSO": mz.get_optimizer("PSO")}, config=cf, name="Raw")
+    res = cml.create(prof).execute(njobs=1)
     assert list(res.stats) == ["Opfunu_Ackley01_3D"]
 
 
