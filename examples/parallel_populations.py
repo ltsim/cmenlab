@@ -14,20 +14,22 @@ PSO = mz.get_optimizer("PSO")
 GWO = mz.get_optimizer("GreyWolfOptimizer")
 GA = mz.get_optimizer("GA")
 
-prof = cml.profile(
-    algorithms={"PSO": PSO, "GWO": GWO, "GA": GA},
+cf = cml.config(
     problems=cml.search_problems("math")[:4],
-    kind="continuous",
-    ndim=10,
-    name="Parallel",
-)
-
-bench = cml.create(
-    prof,
     epoch=30,
     population=20,
+    ndim=10,
+    kind="continuous",
     trials=3,
+)
+prof = cml.profile(
+    algorithms={"PSO": PSO, "GWO": GWO, "GA": GA},
+    config=cf,
+    name="Parallel",
     seed=42,
+)
+bench = cml.create(
+    prof,
     save_populations=True,  # disabled by default; enable to persist full traces in HDF5
     population_dtype="float32",
     population_stride=2,  # keep every 2nd epoch

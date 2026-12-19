@@ -37,23 +37,19 @@ def fit_spread(positions: np.ndarray, fitness: np.ndarray) -> float:  # noqa: AR
 PSO = mz.get_optimizer("PSO")
 GWO = mz.get_optimizer("GreyWolfOptimizer")
 
-prof = cml.profile(
-    algorithms={"PSO": PSO, "GWO": GWO},
+cf = cml.config(
     problems=cml.search_problems("quick")[:2],
-    kind="continuous",
-    ndim=5,
-    name="Bench",
-)
-
-results = cml.create(
-    prof,
     epoch=30,
     population=20,
+    ndim=5,
+    kind="continuous",
     trials=3,
-    seed=42,
     metrics=MyMetrics,
     epoch_metrics={"fit_spread": fit_spread},
-).execute()
+)
+prof = cml.profile(algorithms={"PSO": PSO, "GWO": GWO}, config=cf, name="Bench", seed=42)
+bench = cml.create(prof)
+results = bench.execute()
 frame = results.to_dataframe()  # custom metrics are regular columns
 print(frame[["mean", "final_gap", "fit_min", "fit_max"]])
 print(frame[["fit_spread_mean", "fit_spread_final"]])  # per-epoch series summarised per cell

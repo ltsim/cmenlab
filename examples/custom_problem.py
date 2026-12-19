@@ -30,12 +30,8 @@ problem = cml.Problem(
 GWO = mz.get_optimizer("GreyWolfOptimizer")
 PSO = mz.get_optimizer("PSO")
 
-prof = cml.profile(
-    algorithms={"GWO": GWO, "PSO": PSO},
-    problems=(problem,),
-    kind="continuous",
-    name="MyProblem",
-)
-
-results = cml.create(prof, epoch=40, population=20, trials=3, seed=42).execute()
+cf = cml.config(problems=(problem,), epoch=40, population=20, kind="continuous", trials=3)
+prof = cml.profile(algorithms={"GWO": GWO, "PSO": PSO}, config=cf, name="MyProblem", seed=42)
+bench = cml.create(prof)
+results = bench.execute()
 print(results.to_dataframe()[["best", "mean", "err_mean", "success_rate_pct", "ert"]])

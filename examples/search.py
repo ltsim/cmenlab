@@ -19,14 +19,17 @@ for taxonomy in ("swarm", "evolutionary"):
     found = mz.find_optimizers(taxonomy=taxonomy, primary_only=True)
     print(f"{taxonomy:13s}", list(found)[:5])
 
-# Lazy ProblemQuery and menzoo optimizer dicts plug straight into cml.profile():
+# Lazy ProblemQuery and menzoo optimizer dicts plug straight into cml.config() / cml.profile():
 swarms = dict(list(mz.find_optimizers(taxonomy="swarm", primary_only=True).items())[:3])
-prof = cml.profile(
-    algorithms=swarms,
+cf = cml.config(
     problems=cml.search_problems("quick")[:1],
-    kind="continuous",
+    epoch=20,
+    population=20,
     ndim=5,
-    name="Swarms",
+    kind="continuous",
+    trials=2,
 )
-results = cml.create(prof, epoch=20, population=20, trials=2, seed=42).execute()
+prof = cml.profile(algorithms=swarms, config=cf, name="Swarms", seed=42)
+bench = cml.create(prof)
+results = bench.execute()
 print("ran:", list(results.stats[next(iter(results.stats))]))

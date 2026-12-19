@@ -1,4 +1,4 @@
-"""Quickstart: define a profile, create a benchmark, execute across dimensions, print metrics and ECDF."""
+"""Quickstart: configure, profile, create a benchmark, execute across dimensions, print metrics and ECDF."""
 
 import menzoo as mz
 import pandas as pd
@@ -9,15 +9,21 @@ GWO = mz.get_optimizer("GreyWolfOptimizer")
 PSO = mz.get_optimizer("PSO")
 GA = mz.get_optimizer("GA")
 
+cf = cml.config(
+    problems=cml.search_problems("quick"),  # Ackley01 & ShiftedAckley resolved at 5D and 10D
+    epoch=(20, 40),
+    population=(40, 20),
+    ndim=(5, 10),
+    kind="continuous",
+    trials=2,
+)
 prof = cml.profile(
     algorithms={"GWO": GWO, "PSO": PSO, "GA": GA},  # first one is the reference for Wilcoxon tests
-    problems=cml.search_problems("quick"),  # Ackley01 & ShiftedAckley resolved at 5D and 10D
-    kind="continuous",
-    ndim=(5, 10),
+    config=cf,
     name="Quick",
+    seed=42,
 )
-
-bench = cml.create(prof, epoch=(20, 40), population=(40, 20), trials=2, seed=42)
+bench = cml.create(prof)
 results = bench.execute(njobs=-1)
 pd.options.display.float_format = "{:.3e}".format
 

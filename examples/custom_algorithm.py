@@ -45,13 +45,20 @@ class GaussianSearch(Kernels):
 
 GWO = mz.get_optimizer("GreyWolfOptimizer")
 
+cf = cml.config(
+    problems=cml.search_problems("quick")[:1],
+    epoch=50,
+    population=20,
+    ndim=10,
+    kind="continuous",
+    trials=3,
+)
 prof = cml.profile(
     algorithms=(GaussianSearch, GWO),  # or {"GaussianSearch": GaussianSearch, "GWO": GWO}
-    problems=cml.search_problems("quick")[:1],
-    kind="continuous",
-    ndim=10,
+    config=cf,
     name="Compare",
+    seed=42,
 )
-
-results = cml.create(prof, epoch=50, population=20, trials=3, seed=42).execute()
+bench = cml.create(prof)
+results = bench.execute()
 print(results.to_dataframe()[["mean", "std", "friedman_rank"]])
